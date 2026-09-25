@@ -5,7 +5,7 @@ from app.services.track_service import (
     finish_track,
     get_track_summary,
 )
-from app.services.territory_service import create_territory_from_track
+from app.services.territory_service import create_territory_from_track, get_territories
 from app.services.territory_analysis import analyze_territory_intersection
 
 __all__ = [
@@ -15,5 +15,6 @@ __all__ = [
     "finish_track",
     "get_track_summary",
     "create_territory_from_track",
+    "get_territories",
     "analyze_territory_intersection",
 ]

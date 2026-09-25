@@ -133,3 +133,21 @@ def create_territory_from_track(db: Session, track_id: int) -> TerritoryResponse
     db.refresh(territory)
 
     return TerritoryResponse.model_validate(territory)
+
+
+def get_territories(
+    db: Session,
+    time_from: datetime | None = None,
+    time_to: datetime | None = None,
+) -> list[TerritoryResponse]:
+    query = db.query(VirtualTerritory)
+
+    if time_from:
+        query = query.filter(VirtualTerritory.created_at >= time_from)
+    if time_to:
+        query = query.filter(VirtualTerritory.created_at <= time_to)
+
+    query = query.order_by(VirtualTerritory.created_at.asc())
+
+    territories = query.all()
+    return [TerritoryResponse.model_validate(t) for t in territories]
