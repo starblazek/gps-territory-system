@@ -26,3 +26,12 @@ class TrackSummaryResponse(BaseModel):
     average_speed_mps: Optional[float] = None
     average_speed_kmh: Optional[float] = None
     points_count: int
+
+
+class TrackSegmentResponse(BaseModel):
+    point_from_id: int
+    point_to_id: int
+    distance_m: float
+    time_delta_s: float
+    calculated_speed_mps: Optional[float] = None
+

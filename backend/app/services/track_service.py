@@ -213,3 +213,64 @@ def get_track_summary(db: Session, track_id: int) -> TrackSummaryResponse:
         average_speed_kmh=average_speed_kmh,
         points_count=points_count,
     )
+
+
+def get_track_segments(db: Session, track_id: int) -> list:
+    from app.schemas.track import TrackSegmentResponse
+
+    track = db.query(Track).filter(Track.id == track_id).first()
+    if not track:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Track {track_id} not found",
+        )
+
+    # Calculate segments purely in DB using Window Functions + PostGIS
+    query = text("""
+        WITH point_pairs AS (
+            SELECT
+                id AS point_from_id,
+                timestamp,
+                LEAD(id) OVER w AS point_to_id,
+                ST_Distance(
+                    location::geography,
+                    (LEAD(location) OVER w)::geography
+                ) AS distance_m,
+                EXTRACT(EPOCH FROM (LEAD(timestamp) OVER w - timestamp)) AS time_delta_s
+            FROM track_points
+            WHERE track_id = :tid
+            WINDOW w AS (ORDER BY timestamp ASC, id ASC)
+        )
+        SELECT
+            point_from_id,
+            point_to_id,
+            distance_m,
+            time_delta_s
+        FROM point_pairs
+        WHERE point_to_id IS NOT NULL
+        ORDER BY timestamp ASC, point_from_id ASC
+    """)
+    
+    rows = db.execute(query, {"tid": track_id}).mappings().all()
+    
+    segments = []
+    for row in rows:
+        distance = float(row["distance_m"])
+        time_delta = float(row["time_delta_s"])
+        
+        # Calculate speed safely
+        if time_delta > 0:
+            speed = distance / time_delta
+        else:
+            speed = None
+            
+        segments.append(
+            TrackSegmentResponse(
+                point_from_id=row["point_from_id"],
+                point_to_id=row["point_to_id"],
+                distance_m=distance,
+                time_delta_s=time_delta,
+                calculated_speed_mps=speed
+            )
+        )
+    return segments

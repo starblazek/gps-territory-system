@@ -6,6 +6,7 @@ __all__ = [
     "TrackCreate",
     "TrackResponse",
     "TrackSummaryResponse",
+    "TrackSegmentResponse",
     "TrackPointCreate",
     "TrackPointResponse",
     "TerritoryResponse",

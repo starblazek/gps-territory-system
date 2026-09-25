@@ -2,7 +2,7 @@ from fastapi import APIRouter, Depends, status
 from sqlalchemy.orm import Session
 
 from app.database import get_db
-from app.schemas.track import TrackCreate, TrackResponse, TrackSummaryResponse
+from app.schemas.track import TrackCreate, TrackResponse, TrackSummaryResponse, TrackSegmentResponse
 from app.schemas.track_point import TrackPointCreate, TrackPointResponse
 from app.services.track_service import create_track, add_track_point, finish_track, get_track_summary
 
@@ -50,3 +50,16 @@ def api_get_track_summary(
     distance (metres via ST_Length::geography), duration, average speed.
     """
     return get_track_summary(db=db, track_id=track_id)
+
+
+@router.get("/{track_id}/segments", response_model=list[TrackSegmentResponse])
+def api_get_track_segments(
+    track_id: int,
+    db: Session = Depends(get_db),
+):
+    """
+    Return calculated segments between consecutive track points.
+    Includes distance in meters, time delta in seconds, and speed in m/s.
+    """
+    from app.services.track_service import get_track_segments
+    return get_track_segments(db=db, track_id=track_id)
