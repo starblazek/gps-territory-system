@@ -8,6 +8,7 @@ __all__ = [
     "TrackSummaryResponse",
     "TrackSegmentResponse",
     "TrackValidationResponse",
+    "TrackFeaturesResponse",
     "TrackPointCreate",
     "TrackPointResponse",
     "TerritoryResponse",

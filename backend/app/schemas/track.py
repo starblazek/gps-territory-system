@@ -51,3 +51,18 @@ class TrackValidationResponse(BaseModel):
     low_accuracy_count: int
 
 
+class TrackFeaturesResponse(BaseModel):
+    track_id: int
+    points_count: int
+    segments_count: int
+    total_distance_m: Optional[float] = None
+    duration_s: Optional[int] = None
+    average_speed_mps: Optional[float] = None
+    max_speed_mps: Optional[float] = None
+    average_accuracy_m: Optional[float] = None
+    max_accuracy_m: Optional[float] = None
+    speed_std_mps: Optional[float] = None
+    large_time_gap_count: int
+    low_accuracy_count: int
+    impossible_speed_count: int
+    segments_with_issues: int
