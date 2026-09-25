@@ -16,3 +16,13 @@ class TrackResponse(BaseModel):
     user_id: int
 
     model_config = ConfigDict(from_attributes=True)
+
+
+class TrackSummaryResponse(BaseModel):
+    """Summary statistics for a finished GPS track."""
+    track_id: int
+    distance_m: Optional[float] = None
+    duration_seconds: Optional[int] = None
+    average_speed_mps: Optional[float] = None
+    average_speed_kmh: Optional[float] = None
+    points_count: int

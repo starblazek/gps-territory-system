@@ -1,11 +1,16 @@
+from datetime import datetime, timezone
+from typing import Optional
+
 from fastapi import HTTPException, status
 from geoalchemy2.elements import WKTElement
+from geoalchemy2 import functions as geo_func
 from sqlalchemy.orm import Session
+from sqlalchemy import func, text
 
 from app.models.track import Track
 from app.models.track_point import TrackPoint
 from app.models.user import User
-from app.schemas.track import TrackCreate, TrackResponse
+from app.schemas.track import TrackCreate, TrackResponse, TrackSummaryResponse
 from app.schemas.track_point import TrackPointCreate, TrackPointResponse
 
 
@@ -72,4 +77,139 @@ def add_track_point(db: Session, track_id: int, point_in: TrackPointCreate) -> T
         latitude=point_in.latitude,
         accuracy=track_point.accuracy,
         speed=track_point.speed,
+    )
+
+
+def _build_linestring_wkt(points: list[TrackPoint]) -> Optional[str]:
+    """
+    Build a WKT LineString string from a list of TrackPoint ORM objects.
+
+    The WKB stored in TrackPoint.location encodes coordinates as (longitude, latitude)
+    with SRID 4326 — consistent with how points were inserted via POINT(lon lat).
+    We reconstruct coordinate pairs using ST_X (lon) and ST_Y (lat) via raw SQL,
+    but here we rely on WKBElement raw bytes to avoid Shapely dependency.
+
+    PostGIS WKB (EWKB little-endian): byte_order(1) type(4) srid(4) x(8) y(8)
+    Offsets: x starts at byte 9, y at byte 17.
+    """
+    import struct
+
+    coords = []
+    for pt in points:
+        raw: bytes = bytes(pt.location.data)
+        # EWKB little-endian: skip 1 (byte_order) + 4 (type) + 4 (srid) = 9 bytes
+        lon, lat = struct.unpack_from("<dd", raw, 9)
+        coords.append(f"{lon} {lat}")
+
+    if len(coords) < 2:
+        return None
+
+    return "LINESTRING(" + ", ".join(coords) + ")"
+
+
+def finish_track(db: Session, track_id: int) -> TrackResponse:
+    """
+    Finish a track: set finished_at, build a LineString from all TrackPoints
+    ordered by timestamp, and persist the geometry to tracks.geometry.
+    """
+    track = db.query(Track).filter(Track.id == track_id).first()
+    if not track:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Track {track_id} not found",
+        )
+    if track.finished_at is not None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"Track {track_id} is already finished",
+        )
+
+    points = (
+        db.query(TrackPoint)
+        .filter(TrackPoint.track_id == track_id)
+        .order_by(TrackPoint.timestamp)
+        .all()
+    )
+
+    linestring_wkt = _build_linestring_wkt(points)
+
+    track.finished_at = datetime.now(timezone.utc)
+    if linestring_wkt:
+        track.geometry = WKTElement(linestring_wkt, srid=4326)
+
+    db.commit()
+    db.refresh(track)
+
+    return TrackResponse(
+        id=track.id,
+        sport_type=track.sport_type,
+        status="finished",
+        started_at=track.started_at,
+        finished_at=track.finished_at,
+        user_id=track.user_id,
+    )
+
+
+def get_track_summary(db: Session, track_id: int) -> TrackSummaryResponse:
+    """
+    Calculate summary statistics for a track:
+    - distance_m via ST_Length(geometry::geography) — geodesic distance in metres
+    - duration_seconds from finished_at - started_at
+    - average_speed_mps and average_speed_kmh
+
+    Notes on distance calculation:
+    SRID 4326 stores coordinates in degrees (WGS-84). Calling ST_Length() on a
+    geometry column returns degrees, not metres. Casting to ::geography makes
+    PostGIS use a spheroidal earth model (default: WGS-84) and returns metres.
+    This is the correct geodesic approach for GPS data on Stage 2.
+    """
+    track = db.query(Track).filter(Track.id == track_id).first()
+    if not track:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Track {track_id} not found",
+        )
+
+    points_count: int = (
+        db.query(func.count(TrackPoint.id))
+        .filter(TrackPoint.track_id == track_id)
+        .scalar()
+    ) or 0
+
+    # Distance: use ST_Length on geography cast for geodesic metres.
+    # geometry is already SRID 4326; casting to ::geography switches PostGIS
+    # from planar (degree) calculation to spheroidal (WGS-84, metres).
+    distance_m: Optional[float] = None
+    if track.geometry is not None:
+        raw_distance = db.execute(
+            text("SELECT ST_Length(geometry::geography) FROM tracks WHERE id = :tid"),
+            {"tid": track_id},
+        ).scalar()
+        if raw_distance is not None:
+            distance_m = round(float(raw_distance), 2)
+
+    # Duration
+    duration_seconds: Optional[int] = None
+    if track.finished_at is not None and track.started_at is not None:
+        delta = track.finished_at - track.started_at
+        duration_seconds = int(delta.total_seconds())
+
+    # Speed — only meaningful when both distance and duration are positive
+    average_speed_mps: Optional[float] = None
+    average_speed_kmh: Optional[float] = None
+    if (
+        distance_m is not None
+        and duration_seconds is not None
+        and duration_seconds > 0
+    ):
+        average_speed_mps = round(distance_m / duration_seconds, 2)
+        average_speed_kmh = round(average_speed_mps * 3.6, 2)
+
+    return TrackSummaryResponse(
+        track_id=track_id,
+        distance_m=distance_m,
+        duration_seconds=duration_seconds,
+        average_speed_mps=average_speed_mps,
+        average_speed_kmh=average_speed_kmh,
+        points_count=points_count,
     )

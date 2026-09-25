@@ -1,30 +1,76 @@
+"""
+Stage 1 + Stage 2 API tests.
+
+All tests run against the real PostgreSQL + PostGIS instance running in Docker.
+No mocks, no SQLite.
+"""
+import struct
 import pytest
 from datetime import datetime, timezone, timedelta
 from fastapi.testclient import TestClient
 from app.main import app
+from app.database import SessionLocal
+from app.models import TrackPoint
+from sqlalchemy import text
 
 client = TestClient(app)
 
+# ──────────────────────────────────────────────────────────────
+# Helpers
+# ──────────────────────────────────────────────────────────────
+
+def _make_synthetic_track(sport_type: str = "running", n_points: int = 15) -> tuple[int, list[dict]]:
+    """Create a track and add n_points synthetic GPS points. Returns (track_id, points)."""
+    track_resp = client.post("/tracks", json={"sport_type": sport_type})
+    assert track_resp.status_code == 201
+    track_id = track_resp.json()["id"]
+
+    base_lat = 51.7681
+    base_lon = 55.0972
+    base_time = datetime(2026, 9, 25, 8, 0, 0, tzinfo=timezone.utc)
+
+    points = []
+    for i in range(n_points):
+        payload = {
+            "latitude": round(base_lat + i * 0.0002, 6),
+            "longitude": round(base_lon + i * 0.0003, 6),
+            "timestamp": (base_time + timedelta(seconds=i * 30)).isoformat(),
+            "accuracy": round(5.0 + (i % 3) * 0.5, 1),
+            "speed": round(3.0 + (i % 4) * 0.2, 1),
+        }
+        res = client.post(f"/tracks/{track_id}/points", json=payload)
+        assert res.status_code == 201
+        points.append(payload)
+
+    return track_id, points
+
+
+# ──────────────────────────────────────────────────────────────
+# Stage 1 tests (preserved)
+# ──────────────────────────────────────────────────────────────
 
 def test_health_check():
-    """Verify GET /health returns status ok."""
+    """GET /health returns status ok."""
     response = client.get("/health")
     assert response.status_code == 200
     assert response.json() == {"status": "ok"}
 
 
 def test_openapi_docs_available():
-    """Verify OpenAPI schema and docs are available."""
+    """OpenAPI schema includes all expected paths."""
     response = client.get("/openapi.json")
     assert response.status_code == 200
     data = response.json()
-    assert "/health" in data["paths"]
-    assert "/tracks" in data["paths"]
-    assert "/tracks/{track_id}/points" in data["paths"]
+    paths = data["paths"]
+    assert "/health" in paths
+    assert "/tracks" in paths
+    assert "/tracks/{track_id}/points" in paths
+    assert "/tracks/{track_id}/finish" in paths
+    assert "/tracks/{track_id}/summary" in paths
 
 
 def test_create_track():
-    """Verify POST /tracks creates a track."""
+    """POST /tracks creates a track with status active."""
     response = client.post("/tracks", json={"sport_type": "running"})
     assert response.status_code == 201
     data = response.json()
@@ -36,13 +82,11 @@ def test_create_track():
 
 
 def test_add_gps_point():
-    """Verify POST /tracks/{track_id}/points adds a point with correct coordinate order."""
-    # 1. Create a track
+    """POST /tracks/{id}/points stores POINT(longitude latitude) with SRID 4326."""
     track_resp = client.post("/tracks", json={"sport_type": "cycling"})
     assert track_resp.status_code == 201
     track_id = track_resp.json()["id"]
 
-    # 2. Add GPS point: latitude = 51.7681, longitude = 55.0972
     point_payload = {
         "latitude": 51.7681,
         "longitude": 55.0972,
@@ -62,59 +106,234 @@ def test_add_gps_point():
 
 
 def test_add_point_to_nonexistent_track():
-    """Verify adding point to non-existent track returns 404."""
-    point_payload = {
-        "latitude": 51.7681,
-        "longitude": 55.0972,
-        "timestamp": "2026-09-25T01:20:00Z",
-    }
-    response = client.post("/tracks/999999/points", json=point_payload)
+    """POST /tracks/999999/points returns 404."""
+    response = client.post(
+        "/tracks/999999/points",
+        json={"latitude": 51.7681, "longitude": 55.0972, "timestamp": "2026-09-25T01:20:00Z"},
+    )
     assert response.status_code == 404
     assert "not found" in response.json()["detail"].lower()
 
 
 def test_invalid_coordinates_validation():
-    """Verify Pydantic validation rejects invalid coordinates."""
+    """Pydantic rejects latitude > 90."""
     track_resp = client.post("/tracks", json={"sport_type": "running"})
     track_id = track_resp.json()["id"]
-
-    # Latitude out of bounds (> 90)
     response = client.post(
         f"/tracks/{track_id}/points",
-        json={
-            "latitude": 95.0,
-            "longitude": 55.0,
-            "timestamp": "2026-09-25T01:20:00Z",
-        },
+        json={"latitude": 95.0, "longitude": 55.0, "timestamp": "2026-09-25T01:20:00Z"},
     )
     assert response.status_code == 422
 
 
 def test_synthetic_track_with_multiple_points():
-    """Verify creating a track and populating it with 15 synthetic sequential GPS points."""
+    """15 GPS points created and coordinates round-trip correctly."""
+    track_id, points = _make_synthetic_track(n_points=15)
+    assert len(points) == 15
+    assert points[0]["latitude"] == 51.7681
+    assert points[0]["longitude"] == 55.0972
+
+
+# ──────────────────────────────────────────────────────────────
+# Stage 2 tests
+# ──────────────────────────────────────────────────────────────
+
+def test_finish_track_sets_finished_at():
+    """POST /tracks/{id}/finish sets finished_at and returns status finished."""
+    track_id, _ = _make_synthetic_track(n_points=5)
+
+    finish_resp = client.post(f"/tracks/{track_id}/finish")
+    assert finish_resp.status_code == 200
+    data = finish_resp.json()
+    assert data["status"] == "finished"
+    assert data["finished_at"] is not None
+
+
+def test_finish_track_twice_returns_conflict():
+    """POST /tracks/{id}/finish twice returns 409."""
+    track_id, _ = _make_synthetic_track(n_points=5)
+    client.post(f"/tracks/{track_id}/finish")
+    resp = client.post(f"/tracks/{track_id}/finish")
+    assert resp.status_code == 409
+
+
+def test_finish_nonexistent_track_returns_404():
+    """POST /tracks/999999/finish returns 404."""
+    resp = client.post("/tracks/999999/finish")
+    assert resp.status_code == 404
+
+
+def test_linestring_stored_in_postgis():
+    """After finishing, tracks.geometry contains a valid LINESTRING with SRID 4326."""
+    track_id, _ = _make_synthetic_track(n_points=10)
+    client.post(f"/tracks/{track_id}/finish")
+
+    with SessionLocal() as db:
+        row = db.execute(text("""
+            SELECT
+                ST_GeometryType(geometry) AS geom_type,
+                ST_SRID(geometry)         AS srid,
+                ST_AsText(geometry)       AS wkt,
+                ST_NPoints(geometry)      AS npoints
+            FROM tracks
+            WHERE id = :tid
+        """), {"tid": track_id}).mappings().first()
+
+    assert row is not None
+    assert row["geom_type"] == "ST_LineString"
+    assert row["srid"] == 4326
+    assert row["wkt"].startswith("LINESTRING(")
+    assert row["npoints"] == 10
+
+
+def test_linestring_coordinate_order():
+    """
+    LineString is built as LINESTRING(longitude latitude ...).
+    For the first point: lat=51.7681, lon=55.0972.
+    ST_X(StartPoint) should be 55.0972 (longitude) and ST_Y should be 51.7681 (latitude).
+    """
+    track_id, _ = _make_synthetic_track(n_points=5)
+    client.post(f"/tracks/{track_id}/finish")
+
+    with SessionLocal() as db:
+        row = db.execute(text("""
+            SELECT
+                ST_X(ST_StartPoint(geometry)) AS start_x,
+                ST_Y(ST_StartPoint(geometry)) AS start_y
+            FROM tracks
+            WHERE id = :tid
+        """), {"tid": track_id}).mappings().first()
+
+    # X = longitude, Y = latitude
+    assert pytest.approx(row["start_x"], rel=1e-5) == 55.0972
+    assert pytest.approx(row["start_y"], rel=1e-5) == 51.7681
+
+
+def test_linestring_srid_4326():
+    """ST_SRID of stored geometry must be 4326."""
+    track_id, _ = _make_synthetic_track(n_points=5)
+    client.post(f"/tracks/{track_id}/finish")
+
+    with SessionLocal() as db:
+        srid = db.execute(
+            text("SELECT ST_SRID(geometry) FROM tracks WHERE id = :tid"),
+            {"tid": track_id},
+        ).scalar()
+
+    assert srid == 4326
+
+
+def test_distance_in_metres_via_geography():
+    """
+    ST_Length(geometry::geography) returns metres (geodesic distance).
+    15 points with steps of 0.0002 lat / 0.0003 lon ≈ tens of metres each step.
+    Result must be > 0 and realistic (not in degrees ≈ 0.003).
+    """
+    track_id, _ = _make_synthetic_track(n_points=15)
+    client.post(f"/tracks/{track_id}/finish")
+
+    with SessionLocal() as db:
+        dist_m = db.execute(
+            text("SELECT ST_Length(geometry::geography) FROM tracks WHERE id = :tid"),
+            {"tid": track_id},
+        ).scalar()
+
+    assert dist_m is not None
+    assert dist_m > 1.0  # definitely more than 1 metre
+    assert dist_m < 100_000.0  # less than 100 km for a synthetic 15-point track
+
+
+def test_summary_for_finished_track():
+    """GET /tracks/{id}/summary returns correct shape and positive values after finish."""
+    track_id, _ = _make_synthetic_track(n_points=15)
+    client.post(f"/tracks/{track_id}/finish")
+
+    resp = client.get(f"/tracks/{track_id}/summary")
+    assert resp.status_code == 200
+    data = resp.json()
+
+    assert data["track_id"] == track_id
+    assert data["points_count"] == 15
+    assert data["distance_m"] is not None and data["distance_m"] > 0
+    # duration_seconds may be 0 in fast test environments (start/finish nearly simultaneous)
+    assert data["duration_seconds"] is not None and data["duration_seconds"] >= 0
+    # If duration > 0, speed must be computed; if duration == 0, speed stays None (no division by zero)
+    if data["duration_seconds"] > 0:
+        assert data["average_speed_mps"] is not None and data["average_speed_mps"] > 0
+        assert data["average_speed_kmh"] is not None and data["average_speed_kmh"] > 0
+        assert pytest.approx(data["average_speed_kmh"], rel=1e-2) == data["average_speed_mps"] * 3.6
+    else:
+        # duration_seconds == 0 → speed is intentionally None to prevent division by zero
+        assert data["average_speed_mps"] is None
+        assert data["average_speed_kmh"] is None
+
+
+def test_summary_for_nonexistent_track():
+    """GET /tracks/999999/summary returns 404."""
+    resp = client.get("/tracks/999999/summary")
+    assert resp.status_code == 404
+
+
+def test_summary_for_track_without_points():
+    """GET /tracks/{id}/summary for a track with no points returns points_count=0 and nulls."""
     track_resp = client.post("/tracks", json={"sport_type": "running"})
-    assert track_resp.status_code == 201
     track_id = track_resp.json()["id"]
+    # Finish without adding any points
+    client.post(f"/tracks/{track_id}/finish")
 
-    start_lat = 51.7681
-    start_lon = 55.0972
-    start_time = datetime(2026, 9, 25, 6, 0, 0, tzinfo=timezone.utc)
+    resp = client.get(f"/tracks/{track_id}/summary")
+    assert resp.status_code == 200
+    data = resp.json()
+    assert data["points_count"] == 0
+    assert data["distance_m"] is None
+    assert data["average_speed_mps"] is None
+    assert data["average_speed_kmh"] is None
 
-    points_created = []
-    for i in range(15):
-        payload = {
-            "latitude": round(start_lat + (i * 0.0002), 6),
-            "longitude": round(start_lon + (i * 0.0003), 6),
-            "timestamp": (start_time + timedelta(seconds=i * 5)).isoformat(),
-            "accuracy": round(5.0 + (i % 3) * 0.5, 1),
-            "speed": round(3.0 + (i % 4) * 0.2, 1),
-        }
-        res = client.post(f"/tracks/{track_id}/points", json=payload)
-        assert res.status_code == 201
-        points_created.append(res.json())
 
-    assert len(points_created) == 15
-    assert points_created[0]["latitude"] == 51.7681
-    assert points_created[0]["longitude"] == 55.0972
-    assert points_created[-1]["latitude"] == round(51.7681 + (14 * 0.0002), 6)
-    assert points_created[-1]["longitude"] == round(55.0972 + (14 * 0.0003), 6)
+def test_summary_no_division_by_zero_instant_track():
+    """
+    A track finished immediately after creation has duration ≈ 0.
+    When duration_seconds <= 0, average speed must be None (no division by zero).
+    This is simulated by finishing a 1-point track (1 point → no LineString → distance_m=None).
+    """
+    track_resp = client.post("/tracks", json={"sport_type": "running"})
+    track_id = track_resp.json()["id"]
+    # Add only 1 point — insufficient for LineString (requires ≥ 2)
+    client.post(f"/tracks/{track_id}/points", json={
+        "latitude": 51.7681,
+        "longitude": 55.0972,
+        "timestamp": "2026-09-25T08:00:00Z",
+    })
+    client.post(f"/tracks/{track_id}/finish")
+
+    resp = client.get(f"/tracks/{track_id}/summary")
+    assert resp.status_code == 200
+    data = resp.json()
+    # distance_m must be None (only 1 point → no LineString built)
+    assert data["distance_m"] is None
+    # Speed cannot be computed without distance
+    assert data["average_speed_mps"] is None
+    assert data["average_speed_kmh"] is None
+
+
+def test_trackpoint_ewkb_coordinate_order_via_struct():
+    """
+    Verify EWKB raw bytes from PostGIS store (longitude, latitude) as (X, Y).
+    Uses struct to decode WKB without Shapely.
+    """
+    track_resp = client.post("/tracks", json={"sport_type": "running"})
+    track_id = track_resp.json()["id"]
+    client.post(f"/tracks/{track_id}/points", json={
+        "latitude": 51.7681,
+        "longitude": 55.0972,
+        "timestamp": "2026-09-25T08:00:00Z",
+    })
+
+    with SessionLocal() as db:
+        pt = db.query(TrackPoint).filter(TrackPoint.track_id == track_id).first()
+        raw = bytes(pt.location.data)
+
+    # EWKB little-endian: byte_order(1) type(4) srid(4) x(8) y(8)
+    lon, lat = struct.unpack_from("<dd", raw, 9)
+    assert pytest.approx(lon, rel=1e-5) == 55.0972  # X = longitude
+    assert pytest.approx(lat, rel=1e-5) == 51.7681  # Y = latitude

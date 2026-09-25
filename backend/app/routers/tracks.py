@@ -2,9 +2,9 @@ from fastapi import APIRouter, Depends, status
 from sqlalchemy.orm import Session
 
 from app.database import get_db
-from app.schemas.track import TrackCreate, TrackResponse
+from app.schemas.track import TrackCreate, TrackResponse, TrackSummaryResponse
 from app.schemas.track_point import TrackPointCreate, TrackPointResponse
-from app.services.track_service import create_track, add_track_point
+from app.services.track_service import create_track, add_track_point, finish_track, get_track_summary
 
 router = APIRouter(prefix="/tracks", tags=["tracks"])
 
@@ -24,5 +24,29 @@ def api_add_track_point(
     point_in: TrackPointCreate,
     db: Session = Depends(get_db),
 ) -> TrackPointResponse:
-    """Add a GPS point to an existing track in PostGIS (geometry Point, SRID 4326)."""
+    """Add a GPS point to an existing track. Stored in PostGIS as geometry(Point, 4326)."""
     return add_track_point(db=db, track_id=track_id, point_in=point_in)
+
+
+@router.post("/{track_id}/finish", response_model=TrackResponse)
+def api_finish_track(
+    track_id: int,
+    db: Session = Depends(get_db),
+) -> TrackResponse:
+    """
+    Finish an active track: set finished_at and build a LineString geometry
+    from all TrackPoints ordered by timestamp.
+    """
+    return finish_track(db=db, track_id=track_id)
+
+
+@router.get("/{track_id}/summary", response_model=TrackSummaryResponse)
+def api_get_track_summary(
+    track_id: int,
+    db: Session = Depends(get_db),
+) -> TrackSummaryResponse:
+    """
+    Return summary statistics for a track:
+    distance (metres via ST_Length::geography), duration, average speed.
+    """
+    return get_track_summary(db=db, track_id=track_id)

@@ -2,6 +2,7 @@ from datetime import datetime, timezone
 from typing import Optional, List, TYPE_CHECKING
 from sqlalchemy import String, DateTime, ForeignKey
 from sqlalchemy.orm import Mapped, mapped_column, relationship
+from geoalchemy2 import Geometry
 
 from app.database import Base
 
@@ -22,6 +23,8 @@ class Track(Base):
     )
     finished_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
     sport_type: Mapped[str] = mapped_column(String(50), nullable=False, default="running")
+    # LineString built from TrackPoints after finishing the track (SRID 4326)
+    geometry = mapped_column(Geometry(geometry_type="LINESTRING", srid=4326), nullable=True)
 
     user: Mapped["User"] = relationship("User", back_populates="tracks")
     points: Mapped[List["TrackPoint"]] = relationship(
