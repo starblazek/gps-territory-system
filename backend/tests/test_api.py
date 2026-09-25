@@ -337,3 +337,123 @@ def test_trackpoint_ewkb_coordinate_order_via_struct():
     lon, lat = struct.unpack_from("<dd", raw, 9)
     assert pytest.approx(lon, rel=1e-5) == 55.0972  # X = longitude
     assert pytest.approx(lat, rel=1e-5) == 51.7681  # Y = latitude
+
+# ──────────────────────────────────────────────────────────────
+# Stage 3 tests
+# ──────────────────────────────────────────────────────────────
+
+def _make_custom_track(coords: list[tuple[float, float]]) -> int:
+    track_resp = client.post("/tracks", json={"sport_type": "running"})
+    track_id = track_resp.json()["id"]
+    base_time = datetime(2026, 9, 25, 8, 0, 0, tzinfo=timezone.utc)
+    for i, (lat, lon) in enumerate(coords):
+        client.post(f"/tracks/{track_id}/points", json={
+            "latitude": lat,
+            "longitude": lon,
+            "timestamp": (base_time + timedelta(seconds=i * 10)).isoformat(),
+        })
+    return track_id
+
+
+def test_territory_success():
+    """Create a territory from a closed square track."""
+    # ~111 meters per 0.001 degree of latitude
+    coords = [
+        (51.000, 55.000),
+        (51.001, 55.000),
+        (51.001, 55.001),
+        (51.000, 55.001),
+        (51.000, 55.000) # Close the loop exactly
+    ]
+    track_id = _make_custom_track(coords)
+    client.post(f"/tracks/{track_id}/finish")
+
+    resp = client.post(f"/tracks/{track_id}/territory")
+    assert resp.status_code == 201
+    data = resp.json()
+    assert data["track_id"] == track_id
+    assert data["area_m2"] > 0
+    assert "id" in data
+
+
+def test_territory_unclosed_track():
+    """Distance between start and end is > CLOSURE_THRESHOLD_M."""
+    coords = [
+        (51.000, 55.000),
+        (51.001, 55.000),
+        (51.002, 55.000),
+        (51.003, 55.000), # Not returning
+    ]
+    track_id = _make_custom_track(coords)
+    client.post(f"/tracks/{track_id}/finish")
+
+    resp = client.post(f"/tracks/{track_id}/territory")
+    assert resp.status_code == 422
+    assert "not closed" in resp.json()["detail"].lower()
+
+
+def test_territory_insufficient_points():
+    """Track has < 4 points."""
+    coords = [
+        (51.000, 55.000),
+        (51.001, 55.000),
+        (51.000, 55.000), # 3 points, closed, but not enough for territory
+    ]
+    track_id = _make_custom_track(coords)
+    client.post(f"/tracks/{track_id}/finish")
+
+    resp = client.post(f"/tracks/{track_id}/territory")
+    assert resp.status_code == 422
+    assert "too few points" in resp.json()["detail"].lower()
+
+
+def test_territory_unfinished_track():
+    """Track is not finished."""
+    coords = [(51.0, 55.0)] * 4
+    track_id = _make_custom_track(coords)
+    # Did not call finish
+
+    resp = client.post(f"/tracks/{track_id}/territory")
+    assert resp.status_code == 422
+    assert "not finished" in resp.json()["detail"].lower()
+
+
+def test_territory_duplicate():
+    """Cannot create two territories from one track."""
+    coords = [(51.000, 55.000), (51.001, 55.000), (51.001, 55.001), (51.000, 55.001), (51.000, 55.000)]
+    track_id = _make_custom_track(coords)
+    client.post(f"/tracks/{track_id}/finish")
+
+    resp1 = client.post(f"/tracks/{track_id}/territory")
+    assert resp1.status_code == 201
+
+    resp2 = client.post(f"/tracks/{track_id}/territory")
+    assert resp2.status_code == 409
+    assert "already exists" in resp2.json()["detail"].lower()
+
+
+def test_territory_nonexistent_track():
+    resp = client.post("/tracks/999999/territory")
+    assert resp.status_code == 404
+
+
+def test_territory_invalid_geometry_multipolygon():
+    """
+    A figure-8 track creates a self-intersecting polygon.
+    ST_MakeValid resolves it to a MULTIPOLYGON.
+    Our system should reject it with 422.
+    """
+    coords = [
+        (51.000, 55.000),
+        (51.002, 55.002),
+        (51.000, 55.002),
+        (51.002, 55.000),
+        (51.000, 55.000), # closes, but intersects in the middle
+    ]
+    track_id = _make_custom_track(coords)
+    client.post(f"/tracks/{track_id}/finish")
+
+    resp = client.post(f"/tracks/{track_id}/territory")
+    assert resp.status_code == 422
+    assert "not a single polygon" in resp.json()["detail"].lower()
+

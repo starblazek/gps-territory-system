@@ -1,5 +1,6 @@
 from app.schemas.track import TrackCreate, TrackResponse, TrackSummaryResponse
 from app.schemas.track_point import TrackPointCreate, TrackPointResponse
+from app.schemas.territory import TerritoryResponse
 
 __all__ = [
     "TrackCreate",
@@ -7,4 +8,5 @@ __all__ = [
     "TrackSummaryResponse",
     "TrackPointCreate",
     "TrackPointResponse",
+    "TerritoryResponse",
 ]
