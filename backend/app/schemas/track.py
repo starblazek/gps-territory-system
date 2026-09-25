@@ -36,3 +36,18 @@ class TrackSegmentResponse(BaseModel):
     calculated_speed_mps: Optional[float] = None
     issues: list[str] = Field(default_factory=list)
 
+
+class TrackValidationResponse(BaseModel):
+    track_id: int
+    points_count: int
+    segments_count: int
+    total_distance_m: Optional[float] = None
+    duration_s: Optional[int] = None
+    max_speed_mps: Optional[float] = None
+    average_speed_mps: Optional[float] = None
+    segments_with_issues: int
+    impossible_speed_count: int
+    large_time_gap_count: int
+    low_accuracy_count: int
+
+

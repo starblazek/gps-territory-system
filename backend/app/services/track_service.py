@@ -133,7 +133,12 @@ def finish_track(db: Session, track_id: int) -> TrackResponse:
 
     linestring_wkt = _build_linestring_wkt(points)
 
-    track.finished_at = datetime.now(timezone.utc)
+    if points:
+        track.started_at = points[0].timestamp
+        track.finished_at = points[-1].timestamp
+    else:
+        track.finished_at = datetime.now(timezone.utc)
+
     if linestring_wkt:
         track.geometry = WKTElement(linestring_wkt, srid=4326)
 
@@ -300,3 +305,45 @@ def get_track_segments(db: Session, track_id: int) -> list:
             )
         )
     return segments
+
+
+def get_track_validation(db: Session, track_id: int):
+    from app.schemas.track import TrackValidationResponse
+    
+    # get_track_summary handles 404
+    summary = get_track_summary(db=db, track_id=track_id)
+    segments = get_track_segments(db=db, track_id=track_id)
+    
+    segments_count = len(segments)
+    
+    valid_speeds = [seg.calculated_speed_mps for seg in segments if seg.calculated_speed_mps is not None]
+    max_speed_mps = max(valid_speeds) if valid_speeds else None
+    
+    segments_with_issues = 0
+    impossible_speed_count = 0
+    large_time_gap_count = 0
+    low_accuracy_count = 0
+    
+    for seg in segments:
+        if seg.issues:
+            segments_with_issues += 1
+            if "IMPOSSIBLE_SPEED" in seg.issues:
+                impossible_speed_count += 1
+            if "LARGE_TIME_GAP" in seg.issues:
+                large_time_gap_count += 1
+            if "LOW_ACCURACY" in seg.issues:
+                low_accuracy_count += 1
+                
+    return TrackValidationResponse(
+        track_id=track_id,
+        points_count=summary.points_count,
+        segments_count=segments_count,
+        total_distance_m=summary.distance_m,
+        duration_s=summary.duration_seconds,
+        max_speed_mps=max_speed_mps,
+        average_speed_mps=summary.average_speed_mps,
+        segments_with_issues=segments_with_issues,
+        impossible_speed_count=impossible_speed_count,
+        large_time_gap_count=large_time_gap_count,
+        low_accuracy_count=low_accuracy_count,
+    )

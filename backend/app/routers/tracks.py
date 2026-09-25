@@ -2,7 +2,7 @@ from fastapi import APIRouter, Depends, status
 from sqlalchemy.orm import Session
 
 from app.database import get_db
-from app.schemas.track import TrackCreate, TrackResponse, TrackSummaryResponse, TrackSegmentResponse
+from app.schemas.track import TrackCreate, TrackResponse, TrackSummaryResponse, TrackSegmentResponse, TrackValidationResponse
 from app.schemas.track_point import TrackPointCreate, TrackPointResponse
 from app.services.track_service import create_track, add_track_point, finish_track, get_track_summary
 
@@ -63,3 +63,15 @@ def api_get_track_segments(
     """
     from app.services.track_service import get_track_segments
     return get_track_segments(db=db, track_id=track_id)
+
+
+@router.get("/{track_id}/validation", response_model=TrackValidationResponse)
+def api_get_track_validation(
+    track_id: int,
+    db: Session = Depends(get_db),
+):
+    """
+    Return an aggregated validation report for a track based on segment rules.
+    """
+    from app.services.track_service import get_track_validation
+    return get_track_validation(db=db, track_id=track_id)
