@@ -215,6 +215,11 @@ def get_track_summary(db: Session, track_id: int) -> TrackSummaryResponse:
     )
 
 
+MAX_SPEED_MPS = 15.0
+MAX_TIME_GAP_S = 30.0
+MAX_ACCURACY_M = 50.0
+
+
 def get_track_segments(db: Session, track_id: int) -> list:
     from app.schemas.track import TrackSegmentResponse
 
@@ -231,7 +236,9 @@ def get_track_segments(db: Session, track_id: int) -> list:
             SELECT
                 id AS point_from_id,
                 timestamp,
+                accuracy AS point_from_accuracy,
                 LEAD(id) OVER w AS point_to_id,
+                LEAD(accuracy) OVER w AS point_to_accuracy,
                 ST_Distance(
                     location::geography,
                     (LEAD(location) OVER w)::geography
@@ -245,7 +252,9 @@ def get_track_segments(db: Session, track_id: int) -> list:
             point_from_id,
             point_to_id,
             distance_m,
-            time_delta_s
+            time_delta_s,
+            point_from_accuracy,
+            point_to_accuracy
         FROM point_pairs
         WHERE point_to_id IS NOT NULL
         ORDER BY timestamp ASC, point_from_id ASC
@@ -264,13 +273,30 @@ def get_track_segments(db: Session, track_id: int) -> list:
         else:
             speed = None
             
+        issues = []
+        
+        # 1. IMPOSSIBLE_SPEED
+        if speed is not None and speed > MAX_SPEED_MPS:
+            issues.append("IMPOSSIBLE_SPEED")
+            
+        # 2. LARGE_TIME_GAP
+        if time_delta > MAX_TIME_GAP_S:
+            issues.append("LARGE_TIME_GAP")
+            
+        # 3. LOW_ACCURACY
+        acc_from = row.get("point_from_accuracy")
+        acc_to = row.get("point_to_accuracy")
+        if (acc_from is not None and acc_from > MAX_ACCURACY_M) or (acc_to is not None and acc_to > MAX_ACCURACY_M):
+            issues.append("LOW_ACCURACY")
+            
         segments.append(
             TrackSegmentResponse(
                 point_from_id=row["point_from_id"],
                 point_to_id=row["point_to_id"],
                 distance_m=distance,
                 time_delta_s=time_delta,
-                calculated_speed_mps=speed
+                calculated_speed_mps=speed,
+                issues=issues
             )
         )
     return segments

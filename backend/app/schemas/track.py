@@ -34,4 +34,5 @@ class TrackSegmentResponse(BaseModel):
     distance_m: float
     time_delta_s: float
     calculated_speed_mps: Optional[float] = None
+    issues: list[str] = Field(default_factory=list)
 
