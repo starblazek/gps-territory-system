@@ -1,5 +1,5 @@
 from fastapi import FastAPI
-from app.routers import tracks_router, territories_router
+from app.routers import tracks_router, territories_router, territory_analysis_router
 
 app = FastAPI(
     title="Territory System API",
@@ -18,3 +18,4 @@ def health_check() -> dict[str, str]:
 
 app.include_router(tracks_router)
 app.include_router(territories_router)
+app.include_router(territory_analysis_router)
