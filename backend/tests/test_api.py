@@ -499,3 +499,96 @@ def test_territory_invalid_geometry_multipolygon():
     assert resp.status_code == 422
     assert "not a single polygon" in resp.json()["detail"].lower()
 
+
+def test_batch_points_success():
+    track_id = client.post("/tracks", json={"sport_type": "running"}).json()["id"]
+    payload = {
+        "points": [
+            {
+                "latitude": 51.7681,
+                "longitude": 55.0972,
+                "timestamp": "2026-09-25T01:20:00+00:00",
+                "accuracy": 7.5,
+                "speed": 2.8
+            },
+            {
+                "latitude": 51.7682,
+                "longitude": 55.0974,
+                "timestamp": "2026-09-25T01:20:02+00:00",
+                "accuracy": 8.0,
+                "speed": 3.1
+            }
+        ]
+    }
+    resp = client.post(f"/tracks/{track_id}/points/batch", json=payload)
+    assert resp.status_code == 201
+    data = resp.json()
+    assert data["added_count"] == 2
+    assert len(data["point_ids"]) == 2
+
+
+def test_batch_points_empty_rejected():
+    track_id = client.post("/tracks", json={"sport_type": "running"}).json()["id"]
+    payload = {"points": []}
+    resp = client.post(f"/tracks/{track_id}/points/batch", json=payload)
+    assert resp.status_code == 422
+
+
+def test_batch_points_invalid_rejected():
+    track_id = client.post("/tracks", json={"sport_type": "running"}).json()["id"]
+    payload = {
+        "points": [
+            {
+                "latitude": 51.7681,
+                "longitude": 55.0972,
+                "timestamp": "2026-09-25T01:20:00+00:00"
+            },
+            {
+                "latitude": 99.0, # invalid
+                "longitude": 55.0974,
+                "timestamp": "2026-09-25T01:20:02+00:00"
+            }
+        ]
+    }
+    resp = client.post(f"/tracks/{track_id}/points/batch", json=payload)
+    assert resp.status_code == 422
+    
+    # check atomicity: the first valid point should not be added
+    summary = client.get(f"/tracks/{track_id}/summary")
+    assert summary.json()["points_count"] == 0
+
+
+def test_batch_points_finished_track_rejected():
+    track_id = client.post("/tracks", json={"sport_type": "running"}).json()["id"]
+    client.post(f"/tracks/{track_id}/finish")
+    
+    payload = {
+        "points": [
+            {
+                "latitude": 51.7681,
+                "longitude": 55.0972,
+                "timestamp": "2026-09-25T01:20:00+00:00"
+            }
+        ]
+    }
+    resp = client.post(f"/tracks/{track_id}/points/batch", json=payload)
+    assert resp.status_code == 409
+
+
+def test_batch_points_ownership_isolation():
+    user_a = TestClient(app, headers={"X-User": "user-a-batch"})
+    user_b = TestClient(app, headers={"X-User": "user-b-batch"})
+    
+    track_id = user_a.post("/tracks", json={"sport_type": "running"}).json()["id"]
+    
+    payload = {
+        "points": [
+            {
+                "latitude": 51.7681,
+                "longitude": 55.0972,
+                "timestamp": "2026-09-25T01:20:00+00:00"
+            }
+        ]
+    }
+    resp = user_b.post(f"/tracks/{track_id}/points/batch", json=payload)
+    assert resp.status_code == 404

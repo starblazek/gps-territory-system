@@ -5,7 +5,7 @@ from app.database import get_db
 from app.dependencies import current_user_dependency
 from app.models.user import User
 from app.schemas.track import TrackCreate, TrackResponse, TrackSummaryResponse, TrackSegmentResponse, TrackValidationResponse, TrackFeaturesResponse
-from app.schemas.track_point import TrackPointCreate, TrackPointResponse
+from app.schemas.track_point import TrackPointCreate, TrackPointResponse, TrackPointBatchCreate
 from app.services.track_service import create_track, add_track_point, finish_track, get_track_summary
 
 router = APIRouter(prefix="/tracks", tags=["tracks"])
@@ -30,6 +30,18 @@ def api_add_track_point(
 ) -> TrackPointResponse:
     """Add a GPS point to an existing track. Stored in PostGIS as geometry(Point, 4326)."""
     return add_track_point(db=db, track_id=track_id, point_in=point_in, user=user)
+
+
+@router.post("/{track_id}/points/batch", status_code=status.HTTP_201_CREATED)
+def api_add_track_points_batch(
+    track_id: int,
+    batch_in: TrackPointBatchCreate,
+    db: Session = Depends(get_db),
+    user: User = Depends(current_user_dependency),
+):
+    """Add a batch of GPS points to an existing track in a single transaction."""
+    from app.services.track_service import add_track_points_batch
+    return add_track_points_batch(db=db, track_id=track_id, batch_in=batch_in, user=user)
 
 
 @router.post("/{track_id}/finish", response_model=TrackResponse)

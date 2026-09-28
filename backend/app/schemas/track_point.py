@@ -28,3 +28,12 @@ class TrackPointResponse(BaseModel):
     speed: Optional[float] = None
 
     model_config = ConfigDict(from_attributes=True)
+
+
+class TrackPointBatchCreate(BaseModel):
+    points: list[TrackPointCreate] = Field(..., min_length=1, max_length=10000, description="List of GPS points to add")
+
+
+class TrackPointBatchResponse(BaseModel):
+    added_count: int
+    point_ids: list[int]

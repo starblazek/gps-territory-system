@@ -92,6 +92,47 @@ def add_track_point(db: Session, track_id: int, point_in: TrackPointCreate, user
     )
 
 
+def add_track_points_batch(db: Session, track_id: int, batch_in: "TrackPointBatchCreate", user: User | None = None) -> "TrackPointBatchResponse":
+    from app.schemas.track_point import TrackPointBatchResponse
+    
+    query = db.query(Track).filter(Track.id == track_id)
+    if user is not None:
+        query = query.filter(Track.user_id == user.id)
+    track = query.with_for_update().first()
+    if not track:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Track {track_id} not found",
+        )
+
+    if track.finished_at is not None:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=f"Track {track_id} is already finished")
+
+    track_points = []
+    for point_in in batch_in.points:
+        point_geom = WKTElement(f"POINT({point_in.longitude} {point_in.latitude})", srid=4326)
+        track_points.append(TrackPoint(
+            track_id=track_id,
+            timestamp=point_in.timestamp,
+            location=point_geom,
+            accuracy=point_in.accuracy,
+            speed=point_in.speed,
+        ))
+
+    db.add_all(track_points)
+    db.commit()
+
+    # Need to fetch IDs of added points
+    for pt in track_points:
+        db.refresh(pt)
+
+    return TrackPointBatchResponse(
+        added_count=len(track_points),
+        point_ids=[pt.id for pt in track_points]
+    )
+
+
+
 def finish_track(db: Session, track_id: int, user: User | None = None) -> TrackResponse:
     """
     Finish a track: set finished_at, build a LineString from all TrackPoints
