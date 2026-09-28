@@ -37,7 +37,7 @@ import random
 import copy
 from datetime import datetime, timezone, timedelta
 
-client = TestClient(app)
+client = TestClient(app, headers={"X-User": "test-suite"})
 
 
 def _make_simple_normal_points(n=20):

@@ -15,6 +15,7 @@ class Settings(BaseSettings):
     POSTGRES_HOST: str = "localhost"
     POSTGRES_PORT: int = 5432
     DATABASE_URL: str = "postgresql+psycopg://postgres:postgres@localhost:5432/territory_db"
+    TEST_DATABASE_URL: str | None = None
 
     model_config = SettingsConfigDict(
         env_file=str(BASE_DIR / ".env"),
@@ -24,9 +25,10 @@ class Settings(BaseSettings):
 
 
 settings = Settings()
+database_url = settings.TEST_DATABASE_URL or settings.DATABASE_URL
 
 engine = create_engine(
-    settings.DATABASE_URL,
+    database_url,
     echo=False,
     future=True,
 )

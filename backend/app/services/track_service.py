@@ -6,6 +6,7 @@ from geoalchemy2.elements import WKTElement
 from geoalchemy2 import functions as geo_func
 from sqlalchemy.orm import Session
 from sqlalchemy import func, text
+from sqlalchemy.exc import IntegrityError
 
 from app.models.track import Track
 from app.models.track_point import TrackPoint
@@ -20,14 +21,19 @@ def get_or_create_default_user(db: Session, username: str = "default_runner") ->
     if not user:
         user = User(username=username)
         db.add(user)
-        db.commit()
-        db.refresh(user)
+        try:
+            db.commit()
+        except IntegrityError:
+            db.rollback()
+            user = db.query(User).filter(User.username == username).one()
+        else:
+            db.refresh(user)
     return user
 
 
-def create_track(db: Session, track_in: TrackCreate) -> TrackResponse:
+def create_track(db: Session, track_in: TrackCreate, user: User | None = None) -> TrackResponse:
     """Create a new track for the default user."""
-    user = get_or_create_default_user(db)
+    user = user or get_or_create_default_user(db)
     track = Track(
         user_id=user.id,
         sport_type=track_in.sport_type,
@@ -46,14 +52,20 @@ def create_track(db: Session, track_in: TrackCreate) -> TrackResponse:
     )
 
 
-def add_track_point(db: Session, track_id: int, point_in: TrackPointCreate) -> TrackPointResponse:
+def add_track_point(db: Session, track_id: int, point_in: TrackPointCreate, user: User | None = None) -> TrackPointResponse:
     """Validate track existence, create PostGIS POINT(longitude latitude) and persist."""
-    track = db.query(Track).filter(Track.id == track_id).first()
+    query = db.query(Track).filter(Track.id == track_id)
+    if user is not None:
+        query = query.filter(Track.user_id == user.id)
+    track = query.with_for_update().first()
     if not track:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Track {track_id} not found",
         )
+
+    if track.finished_at is not None:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=f"Track {track_id} is already finished")
 
     # PostGIS requires POINT(longitude latitude) order with SRID 4326
     point_geom = WKTElement(f"POINT({point_in.longitude} {point_in.latitude})", srid=4326)
@@ -80,39 +92,15 @@ def add_track_point(db: Session, track_id: int, point_in: TrackPointCreate) -> T
     )
 
 
-def _build_linestring_wkt(points: list[TrackPoint]) -> Optional[str]:
-    """
-    Build a WKT LineString string from a list of TrackPoint ORM objects.
-
-    The WKB stored in TrackPoint.location encodes coordinates as (longitude, latitude)
-    with SRID 4326 — consistent with how points were inserted via POINT(lon lat).
-    We reconstruct coordinate pairs using ST_X (lon) and ST_Y (lat) via raw SQL,
-    but here we rely on WKBElement raw bytes to avoid Shapely dependency.
-
-    PostGIS WKB (EWKB little-endian): byte_order(1) type(4) srid(4) x(8) y(8)
-    Offsets: x starts at byte 9, y at byte 17.
-    """
-    import struct
-
-    coords = []
-    for pt in points:
-        raw: bytes = bytes(pt.location.data)
-        # EWKB little-endian: skip 1 (byte_order) + 4 (type) + 4 (srid) = 9 bytes
-        lon, lat = struct.unpack_from("<dd", raw, 9)
-        coords.append(f"{lon} {lat}")
-
-    if len(coords) < 2:
-        return None
-
-    return "LINESTRING(" + ", ".join(coords) + ")"
-
-
-def finish_track(db: Session, track_id: int) -> TrackResponse:
+def finish_track(db: Session, track_id: int, user: User | None = None) -> TrackResponse:
     """
     Finish a track: set finished_at, build a LineString from all TrackPoints
     ordered by timestamp, and persist the geometry to tracks.geometry.
     """
-    track = db.query(Track).filter(Track.id == track_id).first()
+    query = db.query(Track).filter(Track.id == track_id)
+    if user is not None:
+        query = query.filter(Track.user_id == user.id)
+    track = query.with_for_update().first()
     if not track:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -127,11 +115,9 @@ def finish_track(db: Session, track_id: int) -> TrackResponse:
     points = (
         db.query(TrackPoint)
         .filter(TrackPoint.track_id == track_id)
-        .order_by(TrackPoint.timestamp)
+        .order_by(TrackPoint.timestamp.asc(), TrackPoint.id.asc())
         .all()
     )
-
-    linestring_wkt = _build_linestring_wkt(points)
 
     if points:
         track.started_at = points[0].timestamp
@@ -139,8 +125,16 @@ def finish_track(db: Session, track_id: int) -> TrackResponse:
     else:
         track.finished_at = datetime.now(timezone.utc)
 
-    if linestring_wkt:
-        track.geometry = WKTElement(linestring_wkt, srid=4326)
+    if len(points) >= 2:
+        db.execute(text("""
+            UPDATE tracks
+            SET geometry = (
+                SELECT ST_SetSRID(ST_MakeLine(location ORDER BY timestamp ASC, id ASC), 4326)
+                FROM track_points
+                WHERE track_id = :tid
+            )
+            WHERE id = :tid
+        """), {"tid": track_id})
 
     db.commit()
     db.refresh(track)
@@ -155,7 +149,7 @@ def finish_track(db: Session, track_id: int) -> TrackResponse:
     )
 
 
-def get_track_summary(db: Session, track_id: int) -> TrackSummaryResponse:
+def get_track_summary(db: Session, track_id: int, user: User | None = None) -> TrackSummaryResponse:
     """
     Calculate summary statistics for a track:
     - distance_m via ST_Length(geometry::geography) — geodesic distance in metres
@@ -168,7 +162,10 @@ def get_track_summary(db: Session, track_id: int) -> TrackSummaryResponse:
     PostGIS use a spheroidal earth model (default: WGS-84) and returns metres.
     This is the correct geodesic approach for GPS data on Stage 2.
     """
-    track = db.query(Track).filter(Track.id == track_id).first()
+    query = db.query(Track).filter(Track.id == track_id)
+    if user is not None:
+        query = query.filter(Track.user_id == user.id)
+    track = query.first()
     if not track:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -225,10 +222,13 @@ MAX_TIME_GAP_S = 30.0
 MAX_ACCURACY_M = 50.0
 
 
-def get_track_segments(db: Session, track_id: int) -> list:
+def get_track_segments(db: Session, track_id: int, user: User | None = None) -> list:
     from app.schemas.track import TrackSegmentResponse
 
-    track = db.query(Track).filter(Track.id == track_id).first()
+    query = db.query(Track).filter(Track.id == track_id)
+    if user is not None:
+        query = query.filter(Track.user_id == user.id)
+    track = query.first()
     if not track:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -307,12 +307,13 @@ def get_track_segments(db: Session, track_id: int) -> list:
     return segments
 
 
-def get_track_validation(db: Session, track_id: int):
+def get_track_validation(db: Session, track_id: int, user: User | None = None, segments: list | None = None):
     from app.schemas.track import TrackValidationResponse
     
     # get_track_summary handles 404
-    summary = get_track_summary(db=db, track_id=track_id)
-    segments = get_track_segments(db=db, track_id=track_id)
+    summary = get_track_summary(db=db, track_id=track_id, user=user)
+    if segments is None:
+        segments = get_track_segments(db=db, track_id=track_id, user=user)
     
     segments_count = len(segments)
     

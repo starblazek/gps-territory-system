@@ -23,6 +23,8 @@ from typing import Optional
 from fastapi.testclient import TestClient
 
 from app.main import app
+from app.database import SessionLocal
+from app.models.user import User
 
 SPLIT_SEED = 42
 AUGMENTATION_SEED = 137
@@ -51,7 +53,7 @@ ML_FEATURE_COLUMNS = [
 METADATA_COLUMNS = [
     "dataset_split",
     "source_track_id",
-    "variant_track_id",
+    "variant_id",
     "anomaly_type",
     "is_anomaly",
     "augmentation_seed",
@@ -272,94 +274,103 @@ def generate_dataset(output_path: Optional[str] = None) -> list[dict]:
     Returns the dataset as a list of dicts. If output_path is provided, also saves to CSV.
     """
     print("Initializing TestClient...")
-    client = TestClient(app)
+    client = TestClient(app, headers={"X-User": "dataset-generator"})
 
-    # Step 1: Generate 200 normal track point specifications
-    print("Step 1: Generate 200 normal track point specifications")
-    gen_rng = random.Random(AUGMENTATION_SEED)
-    track_specs: list[NormalTrackSpec] = []
-    for i in range(TOTAL_SOURCE_TRACKS):
-        points = _generate_normal_track_points(gen_rng, i)
-        track_specs.append(NormalTrackSpec(source_id=i, points=points))
+    try:
+        # Step 1: Generate 200 normal track point specifications
+        print("Step 1: Generate 200 normal track point specifications")
+        gen_rng = random.Random(AUGMENTATION_SEED)
+        track_specs: list[NormalTrackSpec] = []
+        for i in range(TOTAL_SOURCE_TRACKS):
+            points = _generate_normal_track_points(gen_rng, i)
+            track_specs.append(NormalTrackSpec(source_id=i, points=points))
 
-    # Step 2: Group split by source_id using SPLIT_SEED
-    all_source_ids = list(range(TOTAL_SOURCE_TRACKS))
-    split_rng = random.Random(SPLIT_SEED)
-    split_rng.shuffle(all_source_ids)
-    train_source_ids = set(all_source_ids[:TRAIN_SIZE])
-    test_source_ids = set(all_source_ids[TRAIN_SIZE:])
+        # Step 2: Group split by source_id using SPLIT_SEED
+        all_source_ids = list(range(TOTAL_SOURCE_TRACKS))
+        split_rng = random.Random(SPLIT_SEED)
+        split_rng.shuffle(all_source_ids)
+        train_source_ids = set(all_source_ids[:TRAIN_SIZE])
+        test_source_ids = set(all_source_ids[TRAIN_SIZE:])
 
-    assert len(train_source_ids) == TRAIN_SIZE
-    assert len(test_source_ids) == TEST_SIZE
-    assert train_source_ids.isdisjoint(test_source_ids)
+        assert len(train_source_ids) == TRAIN_SIZE
+        assert len(test_source_ids) == TEST_SIZE
+        assert train_source_ids.isdisjoint(test_source_ids)
 
-    dataset: list[dict] = []
+        dataset: list[dict] = []
 
-    # Step 3: Create train normal tracks
-    print("Generating train normal tracks...")
-    for i, spec in enumerate(track_specs):
-        if spec.source_id not in train_source_ids:
-            continue
-        print(f"  Train track {i+1}/{TOTAL_SOURCE_TRACKS}...")
-        track_id = _create_track_via_api(client, spec.points)
-        features = _extract_features(client, track_id)
-        row = {
-            "dataset_split": "train",
-            "source_track_id": spec.source_id,
-            "variant_track_id": track_id,
-            "anomaly_type": "NORMAL",
-            "is_anomaly": 0,
-            "augmentation_seed": AUGMENTATION_SEED,
-        }
-        row.update(features)
-        dataset.append(row)
-
-    # Step 4: Create test normal tracks + anomaly variants
-    print("Generating test tracks and variants...")
-    aug_rng = random.Random(AUGMENTATION_SEED)
-    for i, spec in enumerate(track_specs):
-        if spec.source_id not in test_source_ids:
-            continue
-
-        print(f"  Test track {i+1}/{TOTAL_SOURCE_TRACKS}...")
-        # Normal variant
-        track_id = _create_track_via_api(client, spec.points)
-        features = _extract_features(client, track_id)
-        row = {
-            "dataset_split": "test",
-            "source_track_id": spec.source_id,
-            "variant_track_id": track_id,
-            "anomaly_type": "NORMAL",
-            "is_anomaly": 0,
-            "augmentation_seed": AUGMENTATION_SEED,
-        }
-        row.update(features)
-        dataset.append(row)
-
-        # 4 anomaly variants
-        for anomaly_type in ANOMALY_TYPES:
-            generator = ANOMALY_GENERATORS[anomaly_type]
-            anomaly_points = generator(spec.points, aug_rng)
-            anomaly_track_id = _create_track_via_api(client, anomaly_points)
-            anomaly_features = _extract_features(client, anomaly_track_id)
-            anomaly_row = {
-                "dataset_split": "test",
+        # Step 3: Create train normal tracks
+        print("Generating train normal tracks...")
+        for i, spec in enumerate(track_specs):
+            if spec.source_id not in train_source_ids:
+                continue
+            print(f"  Train track {i+1}/{TOTAL_SOURCE_TRACKS}...")
+            track_id = _create_track_via_api(client, spec.points)
+            features = _extract_features(client, track_id)
+            row = {
+                "dataset_split": "train",
                 "source_track_id": spec.source_id,
-                "variant_track_id": anomaly_track_id,
-                "anomaly_type": anomaly_type,
-                "is_anomaly": 1,
+                "variant_id": f"{spec.source_id}:NORMAL",
+                "anomaly_type": "NORMAL",
+                "is_anomaly": 0,
                 "augmentation_seed": AUGMENTATION_SEED,
             }
-            anomaly_row.update(anomaly_features)
-            dataset.append(anomaly_row)
+            row.update(features)
+            dataset.append(row)
 
-    # Step 5: Save to CSV
-    if output_path is None:
-        output_path = str(Path(__file__).resolve().parent.parent.parent / "dataset.csv")
+        # Step 4: Create test normal tracks + anomaly variants
+        print("Generating test tracks and variants...")
+        aug_rng = random.Random(AUGMENTATION_SEED)
+        for i, spec in enumerate(track_specs):
+            if spec.source_id not in test_source_ids:
+                continue
 
-    with open(output_path, "w", newline="", encoding="utf-8") as f:
-        writer = csv.DictWriter(f, fieldnames=ALL_COLUMNS)
-        writer.writeheader()
-        writer.writerows(dataset)
+            print(f"  Test track {i+1}/{TOTAL_SOURCE_TRACKS}...")
+            # Normal variant
+            track_id = _create_track_via_api(client, spec.points)
+            features = _extract_features(client, track_id)
+            row = {
+                "dataset_split": "test",
+                "source_track_id": spec.source_id,
+                "variant_id": f"{spec.source_id}:NORMAL",
+                "anomaly_type": "NORMAL",
+                "is_anomaly": 0,
+                "augmentation_seed": AUGMENTATION_SEED,
+            }
+            row.update(features)
+            dataset.append(row)
 
-    return dataset
+            # 4 anomaly variants
+            for anomaly_type in ANOMALY_TYPES:
+                generator = ANOMALY_GENERATORS[anomaly_type]
+                anomaly_points = generator(spec.points, aug_rng)
+                anomaly_track_id = _create_track_via_api(client, anomaly_points)
+                anomaly_features = _extract_features(client, anomaly_track_id)
+                anomaly_row = {
+                    "dataset_split": "test",
+                    "source_track_id": spec.source_id,
+                    "variant_id": f"{spec.source_id}:{anomaly_type}",
+                    "anomaly_type": anomaly_type,
+                    "is_anomaly": 1,
+                    "augmentation_seed": AUGMENTATION_SEED,
+                }
+                anomaly_row.update(anomaly_features)
+                dataset.append(anomaly_row)
+
+        # Step 5: Save to CSV
+        if output_path is None:
+            output_path = str(Path(__file__).resolve().parent.parent.parent / "dataset.csv")
+
+        with open(output_path, "w", newline="", encoding="utf-8") as f:
+            writer = csv.DictWriter(f, fieldnames=ALL_COLUMNS)
+            writer.writeheader()
+            writer.writerows(dataset)
+
+        return dataset
+
+    finally:
+        # Dataset tracks are disposable fixtures, never application data.
+        with SessionLocal() as db:
+            generated_user = db.query(User).filter(User.username == "dataset-generator").first()
+            if generated_user is not None:
+                db.delete(generated_user)
+                db.commit()

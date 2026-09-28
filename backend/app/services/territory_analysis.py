@@ -3,14 +3,28 @@ from sqlalchemy.orm import Session
 from sqlalchemy import text
 
 from app.schemas.territory import TerritoryIntersectionResponse
+from app.models.territory import VirtualTerritory
+from app.models.track import Track
+from app.models.user import User
 
 
-def analyze_territory_intersection(db: Session, id_a: int, id_b: int) -> TerritoryIntersectionResponse:
+def analyze_territory_intersection(db: Session, id_a: int, id_b: int, user: User | None = None) -> TerritoryIntersectionResponse:
     if id_a == id_b:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Cannot analyze intersection of a territory with itself",
         )
+
+    if user is not None:
+        owned_ids = {
+            row[0]
+            for row in db.query(VirtualTerritory.id)
+            .join(Track, VirtualTerritory.track_id == Track.id)
+            .filter(VirtualTerritory.id.in_([id_a, id_b]), Track.user_id == user.id)
+            .all()
+        }
+        if owned_ids != {id_a, id_b}:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="One or both territories not found")
 
     # Use CASE WHEN ST_Intersects(...) to avoid costly ST_Intersection on geometries that don't overlap.
     # Casting to geography gets us precise area in square meters.

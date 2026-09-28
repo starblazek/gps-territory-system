@@ -3,6 +3,11 @@ Stage 1 + Stage 2 API tests.
 
 All tests run against the real PostgreSQL + PostGIS instance running in Docker.
 No mocks, no SQLite.
+
+IMPORTANT: Tests MUST run against the test database (territory_test), not the
+production database. Set TEST_DATABASE_URL before running pytest:
+    $env:TEST_DATABASE_URL = "postgresql+psycopg://postgres:postgres@localhost:5432/territory_test"
+    pytest tests/
 """
 import struct
 import pytest
@@ -13,7 +18,7 @@ from app.database import SessionLocal
 from app.models import TrackPoint
 from sqlalchemy import text
 
-client = TestClient(app)
+client = TestClient(app, headers={"X-User": "test-suite"})
 
 # ──────────────────────────────────────────────────────────────
 # Helpers
@@ -155,6 +160,43 @@ def test_finish_track_twice_returns_conflict():
     client.post(f"/tracks/{track_id}/finish")
     resp = client.post(f"/tracks/{track_id}/finish")
     assert resp.status_code == 409
+
+
+def test_finished_track_rejects_late_point():
+    track_id, _ = _make_synthetic_track(n_points=2)
+    assert client.post(f"/tracks/{track_id}/finish").status_code == 200
+    response = client.post(f"/tracks/{track_id}/points", json={
+        "latitude": 51.9,
+        "longitude": 55.9,
+        "timestamp": "2026-09-25T02:00:00Z",
+    })
+    assert response.status_code == 409
+
+
+def test_track_ownership_isolation():
+    user_a = TestClient(app, headers={"X-User": "user-a-ownership"})
+    user_b = TestClient(app, headers={"X-User": "user-b-ownership"})
+    created = user_a.post("/tracks", json={"sport_type": "running"})
+    assert created.status_code == 201
+    track_id = created.json()["id"]
+
+    assert user_b.get(f"/tracks/{track_id}/summary").status_code == 404
+    assert user_b.post(f"/tracks/{track_id}/finish").status_code == 404
+    assert user_b.post(f"/tracks/{track_id}/points", json={
+        "latitude": 51.0,
+        "longitude": 55.0,
+        "timestamp": "2026-09-25T02:00:00Z",
+    }).status_code == 404
+
+
+def test_naive_timestamp_is_rejected():
+    track_id = client.post("/tracks", json={"sport_type": "running"}).json()["id"]
+    response = client.post(f"/tracks/{track_id}/points", json={
+        "latitude": 51.0,
+        "longitude": 55.0,
+        "timestamp": "2026-09-25T02:00:00",
+    })
+    assert response.status_code == 422
 
 
 def test_finish_nonexistent_track_returns_404():

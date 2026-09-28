@@ -4,7 +4,7 @@ from fastapi.testclient import TestClient
 
 from app.main import app
 
-client = TestClient(app)
+client = TestClient(app, headers={"X-User": "test-suite"})
 
 def _create_track_with_points(points) -> int:
     track_resp = client.post("/tracks", json={"sport_type": "running"})
@@ -158,4 +158,3 @@ def test_validation_out_of_order_insertion():
     
     sum_resp = client.get(f"/tracks/{track_id}/summary")
     assert sum_resp.json()["duration_seconds"] == 12
-

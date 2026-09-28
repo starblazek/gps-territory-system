@@ -4,7 +4,7 @@ from fastapi.testclient import TestClient
 
 from app.main import app
 
-client = TestClient(app)
+client = TestClient(app, headers={"X-User": "test-suite"})
 
 def _create_track_with_points(points) -> int:
     track_resp = client.post("/tracks", json={"sport_type": "running"})

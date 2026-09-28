@@ -5,7 +5,7 @@ from fastapi.testclient import TestClient
 
 from app.main import app
 
-client = TestClient(app)
+client = TestClient(app, headers={"X-User": "test-suite"})
 
 
 def _create_territory(coords: list[tuple[float, float]], offset_days: int = 0) -> dict:
@@ -110,4 +110,3 @@ def test_list_territories_empty_result(setup_territories):
     resp = client.get(f"/territories?from={future_time}")
     assert resp.status_code == 200
     assert resp.json() == []
-

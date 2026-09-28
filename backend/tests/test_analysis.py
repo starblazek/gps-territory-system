@@ -4,7 +4,7 @@ from fastapi.testclient import TestClient
 
 from app.main import app
 
-client = TestClient(app)
+client = TestClient(app, headers={"X-User": "test-suite"})
 
 
 def _create_territory(coords: list[tuple[float, float]]) -> int:
@@ -115,4 +115,3 @@ def test_analysis_same_id(territory_a):
 def test_analysis_missing_territory(territory_a):
     resp = client.get(f"/territories/{territory_a}/intersection/999999")
     assert resp.status_code == 404
-

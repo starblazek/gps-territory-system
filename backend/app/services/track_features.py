@@ -5,13 +5,12 @@ from sqlalchemy import func
 from app.models.track_point import TrackPoint
 from app.schemas.track import TrackFeaturesResponse
 from app.services.track_service import get_track_validation, get_track_segments
+from app.models.user import User
 
-def get_track_features(db: Session, track_id: int) -> TrackFeaturesResponse:
+def get_track_features(db: Session, track_id: int, user: User | None = None) -> TrackFeaturesResponse:
     # get_track_validation handles the 404 track check and fetches summary metrics + segment issues
-    validation = get_track_validation(db=db, track_id=track_id)
-    
-    # We need segments again for std calculations
-    segments = get_track_segments(db=db, track_id=track_id)
+    segments = get_track_segments(db=db, track_id=track_id, user=user)
+    validation = get_track_validation(db=db, track_id=track_id, user=user, segments=segments)
     
     # Note:
     # - `None` is excluded because speed cannot be calculated when time_delta <= 0.

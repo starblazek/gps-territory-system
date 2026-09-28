@@ -1,6 +1,6 @@
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Optional
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
 class TrackPointCreate(BaseModel):
@@ -9,6 +9,13 @@ class TrackPointCreate(BaseModel):
     timestamp: datetime = Field(..., description="Timestamp of the GPS point")
     accuracy: Optional[float] = Field(default=None, ge=0.0, description="Accuracy in meters")
     speed: Optional[float] = Field(default=None, ge=0.0, description="Speed in meters per second")
+
+    @field_validator("timestamp")
+    @classmethod
+    def require_aware_utc(cls, value: datetime) -> datetime:
+        if value.tzinfo is None or value.utcoffset() is None:
+            raise ValueError("timestamp must be timezone-aware and expressed in UTC")
+        return value.astimezone(timezone.utc)
 
 
 class TrackPointResponse(BaseModel):

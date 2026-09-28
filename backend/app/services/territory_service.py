@@ -2,20 +2,25 @@ from datetime import datetime, timezone
 from fastapi import HTTPException, status
 from sqlalchemy.orm import Session
 from sqlalchemy import func, text
+from sqlalchemy.exc import IntegrityError
 from geoalchemy2.elements import WKTElement
 
 from app.models.track import Track
 from app.models.track_point import TrackPoint
 from app.models.territory import VirtualTerritory
+from app.models.user import User
 from app.schemas.territory import TerritoryResponse
 
 CLOSURE_THRESHOLD_M: float = 50.0
 MIN_POINTS_FOR_TERRITORY: int = 4
 
 
-def create_territory_from_track(db: Session, track_id: int) -> TerritoryResponse:
-    # 1. Check track exists
-    track = db.query(Track).filter(Track.id == track_id).first()
+def create_territory_from_track(db: Session, track_id: int, user: User | None = None) -> TerritoryResponse:
+    # 1. Check track exists — lock row to prevent concurrent territory creation race
+    query = db.query(Track).filter(Track.id == track_id)
+    if user is not None:
+        query = query.filter(Track.user_id == user.id)
+    track = query.with_for_update().first()
     if not track:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail="Track not found"
@@ -129,7 +134,11 @@ def create_territory_from_track(db: Session, track_id: int) -> TerritoryResponse
         created_at=datetime.now(timezone.utc),
     )
     db.add(territory)
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Territory already exists for this track")
     db.refresh(territory)
 
     return TerritoryResponse.model_validate(territory)
@@ -139,8 +148,11 @@ def get_territories(
     db: Session,
     time_from: datetime | None = None,
     time_to: datetime | None = None,
+    user: User | None = None,
 ) -> list[TerritoryResponse]:
-    query = db.query(VirtualTerritory)
+    query = db.query(VirtualTerritory).join(Track, VirtualTerritory.track_id == Track.id)
+    if user is not None:
+        query = query.filter(Track.user_id == user.id)
 
     if time_from:
         query = query.filter(VirtualTerritory.created_at >= time_from)
