@@ -33,3 +33,7 @@ class Track(Base):
         cascade="all, delete-orphan",
         order_by="TrackPoint.timestamp",
     )
+
+    @property
+    def status(self) -> str:
+        return "finished" if self.finished_at else "active"

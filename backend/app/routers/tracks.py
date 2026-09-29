@@ -11,6 +11,16 @@ from app.services.track_service import create_track, add_track_point, finish_tra
 router = APIRouter(prefix="/tracks", tags=["tracks"])
 
 
+@router.get("", response_model=list[TrackResponse])
+def api_get_tracks(
+    db: Session = Depends(get_db),
+    user: User = Depends(current_user_dependency),
+) -> list[TrackResponse]:
+    """Get all tracks for current user."""
+    from app.models.track import Track
+    return db.query(Track).filter(Track.user_id == user.id).order_by(Track.id.desc()).all()
+
+
 @router.post("", response_model=TrackResponse, status_code=status.HTTP_201_CREATED)
 def api_create_track(
     track_in: TrackCreate,

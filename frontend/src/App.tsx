@@ -1,0 +1,139 @@
+import { useState, useEffect } from 'react';
+import MapComponent from './MapComponent';
+
+const API_BASE = 'http://localhost:8000';
+
+function App() {
+  const [tracksGeoJSON, setTracksGeoJSON] = useState<any>(null);
+  const [territoriesGeoJSON, setTerritoriesGeoJSON] = useState<any>(null);
+  
+  const [selectedTrackId, setSelectedTrackId] = useState<number | null>(null);
+  const [selectedTerritoryId, setSelectedTerritoryId] = useState<number | null>(null);
+  
+  const [trackSummary, setTrackSummary] = useState<any>(null);
+  const [selectedTerritoryData, setSelectedTerritoryData] = useState<any>(null);
+
+  const headers = { "X-User": "default_runner" };
+
+  useEffect(() => {
+    fetch(`${API_BASE}/geojson/tracks`, { headers })
+      .then(res => {
+        if (!res.ok) throw new Error("Failed to fetch tracks GeoJSON");
+        return res.json();
+      })
+      .then(data => setTracksGeoJSON(data))
+      .catch(err => console.error("Error fetching tracks GeoJSON:", err));
+      
+    fetch(`${API_BASE}/geojson/territories`, { headers })
+      .then(res => {
+        if (!res.ok) throw new Error("Failed to fetch territories GeoJSON");
+        return res.json();
+      })
+      .then(data => setTerritoriesGeoJSON(data))
+      .catch(err => console.error("Error fetching territories GeoJSON:", err));
+  }, []);
+
+  useEffect(() => {
+    if (selectedTrackId) {
+      fetch(`${API_BASE}/tracks/${selectedTrackId}/summary`, { headers })
+        .then(res => {
+          if (!res.ok) throw new Error("Failed to fetch track summary");
+          return res.json();
+        })
+        .then(data => setTrackSummary(data))
+        .catch(err => console.error("Error fetching track summary:", err));
+    } else {
+      setTrackSummary(null);
+    }
+  }, [selectedTrackId]);
+
+  useEffect(() => {
+    if (selectedTerritoryId && territoriesGeoJSON) {
+      const feature = territoriesGeoJSON.features?.find((f: any) => f.properties.id === selectedTerritoryId);
+      if (feature) {
+        setSelectedTerritoryData(feature.properties);
+      }
+    } else {
+      setSelectedTerritoryData(null);
+    }
+  }, [selectedTerritoryId, territoriesGeoJSON]);
+
+  const handleSelectTrack = (id: number) => {
+    setSelectedTrackId(id);
+    setSelectedTerritoryId(null);
+  };
+
+  const handleSelectTerritory = (id: number) => {
+    setSelectedTerritoryId(id);
+    setSelectedTrackId(null);
+  };
+
+  return (
+    <>
+      <header className="header">
+        GPS Territory System
+      </header>
+      <main className="main-content">
+        <div className="map-container">
+          <MapComponent 
+            tracksGeoJSON={tracksGeoJSON}
+            territoriesGeoJSON={territoriesGeoJSON}
+            selectedTrackId={selectedTrackId}
+            selectedTerritoryId={selectedTerritoryId}
+            onSelectTrack={handleSelectTrack}
+            onSelectTerritory={handleSelectTerritory}
+          />
+        </div>
+        <aside className="sidebar">
+          <div className="list-section">
+            <h3>Tracks</h3>
+            {tracksGeoJSON?.features?.map((f: any) => (
+              <div 
+                key={f.properties.id}
+                className={`list-item ${selectedTrackId === f.properties.id ? 'selected' : ''}`}
+                onClick={() => handleSelectTrack(f.properties.id)}
+              >
+                Track #{f.properties.id}
+              </div>
+            ))}
+          </div>
+
+          <div className="list-section">
+            <h3>Territories</h3>
+            {territoriesGeoJSON?.features?.map((f: any) => (
+              <div 
+                key={f.properties.id}
+                className={`list-item ${selectedTerritoryId === f.properties.id ? 'selected' : ''}`}
+                onClick={() => handleSelectTerritory(f.properties.id)}
+              >
+                Territory #{f.properties.id} (Track #{f.properties.track_id})
+              </div>
+            ))}
+          </div>
+
+          {trackSummary && (
+            <div className="details-card">
+              <h4>Track Summary</h4>
+              <p><strong>ID:</strong> {trackSummary.track_id}</p>
+              <p><strong>Distance:</strong> {trackSummary.distance_m?.toFixed(2)} m</p>
+              <p><strong>Duration:</strong> {trackSummary.duration_seconds} s</p>
+              <p><strong>Avg Speed:</strong> {trackSummary.average_speed_kmh?.toFixed(2)} km/h</p>
+              <p><strong>Points:</strong> {trackSummary.points_count}</p>
+            </div>
+          )}
+
+          {selectedTerritoryData && (
+            <div className="details-card">
+              <h4>Territory Details</h4>
+              <p><strong>ID:</strong> {selectedTerritoryData.id}</p>
+              <p><strong>Track ID:</strong> {selectedTerritoryData.track_id}</p>
+              <p><strong>Area:</strong> {selectedTerritoryData.area_m2?.toFixed(2)} m²</p>
+            </div>
+          )}
+        </aside>
+      </main>
+    </>
+  );
+}
+
+export default App;
