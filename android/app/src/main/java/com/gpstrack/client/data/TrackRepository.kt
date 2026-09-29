@@ -39,7 +39,14 @@ class TrackRepository(
 
             val batch = TrackPointBatchCreate(
                 points = unsynced.map {
-                    TrackPointCreate(it.latitude, it.longitude, it.timestamp, it.accuracy, it.speed)
+                    TrackPointCreate(
+                        client_point_id = it.clientPointId,
+                        latitude = it.latitude, 
+                        longitude = it.longitude, 
+                        timestamp = it.timestamp, 
+                        accuracy = it.accuracy, 
+                        speed = it.speed
+                    )
                 }
             )
 

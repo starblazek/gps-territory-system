@@ -592,3 +592,60 @@ def test_batch_points_ownership_isolation():
     }
     resp = user_b.post(f"/tracks/{track_id}/points/batch", json=payload)
     assert resp.status_code == 404
+
+def test_batch_points_idempotency_with_uuid():
+    track_id = client.post("/tracks", json={"sport_type": "running"}).json()["id"]
+    
+    payload = {
+        "points": [
+            {
+                "client_point_id": "uuid-1",
+                "latitude": 51.7681,
+                "longitude": 55.0972,
+                "timestamp": "2026-09-25T01:20:00+00:00"
+            },
+            {
+                "client_point_id": "uuid-2",
+                "latitude": 51.7682,
+                "longitude": 55.0973,
+                "timestamp": "2026-09-25T01:20:05+00:00"
+            }
+        ]
+    }
+    
+    # First batch
+    resp1 = client.post(f"/tracks/{track_id}/points/batch", json=payload)
+    assert resp1.status_code == 201
+    assert resp1.json()["added_count"] == 2
+    
+    # Second identical batch (retry)
+    resp2 = client.post(f"/tracks/{track_id}/points/batch", json=payload)
+    assert resp2.status_code == 201
+    assert resp2.json()["added_count"] == 0
+    assert len(resp2.json()["point_ids"]) == 2
+    
+    # Third batch with 1 existing and 1 new point
+    payload3 = {
+        "points": [
+            {
+                "client_point_id": "uuid-2",
+                "latitude": 51.7682,
+                "longitude": 55.0973,
+                "timestamp": "2026-09-25T01:20:05+00:00"
+            },
+            {
+                "client_point_id": "uuid-3",
+                "latitude": 51.7683,
+                "longitude": 55.0974,
+                "timestamp": "2026-09-25T01:20:10+00:00"
+            }
+        ]
+    }
+    resp3 = client.post(f"/tracks/{track_id}/points/batch", json=payload3)
+    assert resp3.status_code == 201
+    assert resp3.json()["added_count"] == 1
+    assert len(resp3.json()["point_ids"]) == 2
+    
+    # Verify total points count
+    summary = client.get(f"/tracks/{track_id}/summary")
+    assert summary.json()["points_count"] == 3

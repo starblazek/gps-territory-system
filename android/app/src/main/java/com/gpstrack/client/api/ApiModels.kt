@@ -14,6 +14,7 @@ data class TrackResponse(
 
 @JsonClass(generateAdapter = true)
 data class TrackPointCreate(
+    val client_point_id: String?,
     val latitude: Double,
     val longitude: Double,
     val timestamp: String,

@@ -7,6 +7,7 @@ import androidx.room.*
 data class LocalTrackPoint(
     @PrimaryKey(autoGenerate = true) val localId: Long = 0,
     val trackId: Int,
+    val clientPointId: String = java.util.UUID.randomUUID().toString(),
     val latitude: Double,
     val longitude: Double,
     val timestamp: String,
@@ -30,7 +31,7 @@ interface TrackPointDao {
     suspend fun getUnsyncedCount(trackId: Int): Int
 }
 
-@Database(entities = [LocalTrackPoint::class], version = 1, exportSchema = false)
+@Database(entities = [LocalTrackPoint::class], version = 2, exportSchema = false)
 abstract class AppDatabase : RoomDatabase() {
     abstract fun trackPointDao(): TrackPointDao
 
@@ -38,13 +39,22 @@ abstract class AppDatabase : RoomDatabase() {
         @Volatile
         private var INSTANCE: AppDatabase? = null
 
+        val MIGRATION_1_2 = object : androidx.room.migration.Migration(1, 2) {
+            override fun migrate(database: androidx.sqlite.db.SupportSQLiteDatabase) {
+                database.execSQL("ALTER TABLE local_track_points ADD COLUMN clientPointId TEXT NOT NULL DEFAULT ''")
+                database.execSQL("UPDATE local_track_points SET clientPointId = lower(hex(randomblob(16)))")
+            }
+        }
+
         fun getDatabase(context: Context): AppDatabase {
             return INSTANCE ?: synchronized(this) {
                 val instance = Room.databaseBuilder(
                     context.applicationContext,
                     AppDatabase::class.java,
                     "gps_track_database"
-                ).build()
+                )
+                .addMigrations(MIGRATION_1_2)
+                .build()
                 INSTANCE = instance
                 instance
             }

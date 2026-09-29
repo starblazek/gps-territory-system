@@ -94,6 +94,7 @@ def add_track_point(db: Session, track_id: int, point_in: TrackPointCreate, user
 
 def add_track_points_batch(db: Session, track_id: int, batch_in: "TrackPointBatchCreate", user: User | None = None) -> "TrackPointBatchResponse":
     from app.schemas.track_point import TrackPointBatchResponse
+    from sqlalchemy.dialects.postgresql import insert
     
     query = db.query(Track).filter(Track.id == track_id)
     if user is not None:
@@ -108,27 +109,47 @@ def add_track_points_batch(db: Session, track_id: int, batch_in: "TrackPointBatc
     if track.finished_at is not None:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=f"Track {track_id} is already finished")
 
-    track_points = []
+    track_points_data = []
     for point_in in batch_in.points:
         point_geom = WKTElement(f"POINT({point_in.longitude} {point_in.latitude})", srid=4326)
-        track_points.append(TrackPoint(
-            track_id=track_id,
-            timestamp=point_in.timestamp,
-            location=point_geom,
-            accuracy=point_in.accuracy,
-            speed=point_in.speed,
-        ))
+        track_points_data.append({
+            "track_id": track_id,
+            "client_point_id": point_in.client_point_id,
+            "timestamp": point_in.timestamp,
+            "location": point_geom,
+            "accuracy": point_in.accuracy,
+            "speed": point_in.speed,
+        })
 
-    db.add_all(track_points)
+    if not track_points_data:
+        return TrackPointBatchResponse(added_count=0, point_ids=[])
+
+    stmt = insert(TrackPoint).values(track_points_data)
+    stmt = stmt.on_conflict_do_nothing(
+        constraint="uq_track_id_client_point_id"
+    ).returning(TrackPoint.id)
+
+    result = db.execute(stmt)
+    inserted_ids = [row[0] for row in result.fetchall()]
     db.commit()
 
-    # Need to fetch IDs of added points
-    for pt in track_points:
-        db.refresh(pt)
+    client_ids = [p["client_point_id"] for p in track_points_data if p["client_point_id"] is not None]
+    all_ids = list(inserted_ids)
+    
+    if client_ids:
+        existing_points_query = db.query(TrackPoint.id).filter(
+            TrackPoint.track_id == track_id,
+            TrackPoint.client_point_id.in_(client_ids)
+        )
+        if inserted_ids:
+            existing_points_query = existing_points_query.filter(TrackPoint.id.notin_(inserted_ids))
+            
+        existing_points = existing_points_query.all()
+        all_ids.extend([p[0] for p in existing_points])
 
     return TrackPointBatchResponse(
-        added_count=len(track_points),
-        point_ids=[pt.id for pt in track_points]
+        added_count=len(inserted_ids),
+        point_ids=all_ids
     )
 
 

@@ -4,6 +4,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
 class TrackPointCreate(BaseModel):
+    client_point_id: Optional[str] = Field(default=None, max_length=36, description="Client-generated UUID for idempotency")
     latitude: float = Field(..., ge=-90.0, le=90.0, description="Latitude in degrees (-90 to 90)")
     longitude: float = Field(..., ge=-180.0, le=180.0, description="Longitude in degrees (-180 to 180)")
     timestamp: datetime = Field(..., description="Timestamp of the GPS point")
@@ -21,6 +22,7 @@ class TrackPointCreate(BaseModel):
 class TrackPointResponse(BaseModel):
     id: int
     track_id: int
+    client_point_id: Optional[str] = None
     timestamp: datetime
     latitude: float
     longitude: float
