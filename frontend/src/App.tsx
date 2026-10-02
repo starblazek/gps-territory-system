@@ -135,45 +135,55 @@ function App() {
             <>
               <div className="list-section">
                 <h3>Tracks</h3>
-                {visibleTracks.map((f: any) => (
-                  <div
-                    key={f.properties.id}
-                    className={`list-item ${selectedTrackId === f.properties.id ? 'selected' : ''}`}
-                    onClick={() => handleSelectTrack(f.properties.id)}
-                  >
-                    Track #{f.properties.id}
-                  </div>
-                ))}
-                {totalTrackPages > 1 && (
-                  <div className="pagination">
-                    <button
-                      className="pagination__btn"
-                      onClick={() => setCurrentTrackPage(p => p - 1)}
-                      disabled={currentTrackPage === 1}
-                    >←</button>
-                    <span className="pagination__info">
-                      {currentTrackPage} / {totalTrackPages}
-                    </span>
-                    <button
-                      className="pagination__btn"
-                      onClick={() => setCurrentTrackPage(p => p + 1)}
-                      disabled={currentTrackPage === totalTrackPages}
-                    >→</button>
-                  </div>
+                {allTracks.length === 0 ? (
+                  <div className="status-message">Треки отсутствуют</div>
+                ) : (
+                  <>
+                    {visibleTracks.map((f: any) => (
+                      <div
+                        key={f.properties.id}
+                        className={`list-item ${selectedTrackId === f.properties.id ? 'selected' : ''}`}
+                        onClick={() => handleSelectTrack(f.properties.id)}
+                      >
+                        Track #{f.properties.id}
+                      </div>
+                    ))}
+                    {totalTrackPages > 1 && (
+                      <div className="pagination">
+                        <button
+                          className="pagination__btn"
+                          onClick={() => setCurrentTrackPage(p => p - 1)}
+                          disabled={currentTrackPage === 1}
+                        >←</button>
+                        <span className="pagination__info">
+                          {currentTrackPage} / {totalTrackPages}
+                        </span>
+                        <button
+                          className="pagination__btn"
+                          onClick={() => setCurrentTrackPage(p => p + 1)}
+                          disabled={currentTrackPage === totalTrackPages}
+                        >→</button>
+                      </div>
+                    )}
+                  </>
                 )}
               </div>
 
               <div className="list-section">
                 <h3>Territories</h3>
-                {territoriesGeoJSON?.features?.map((f: any) => (
-                  <div
-                    key={f.properties.id}
-                    className={`list-item ${selectedTerritoryId === f.properties.id ? 'selected' : ''}`}
-                    onClick={() => handleSelectTerritory(f.properties.id)}
-                  >
-                    Territory #{f.properties.id} (Track #{f.properties.track_id})
-                  </div>
-                ))}
+                {(!territoriesGeoJSON?.features || territoriesGeoJSON.features.length === 0) ? (
+                  <div className="status-message">Территории отсутствуют</div>
+                ) : (
+                  territoriesGeoJSON.features.map((f: any) => (
+                    <div
+                      key={f.properties.id}
+                      className={`list-item ${selectedTerritoryId === f.properties.id ? 'selected' : ''}`}
+                      onClick={() => handleSelectTerritory(f.properties.id)}
+                    >
+                      Territory #{f.properties.id} (Track #{f.properties.track_id})
+                    </div>
+                  ))
+                )}
               </div>
 
               {trackSummary && (
