@@ -126,7 +126,11 @@ def create_territory_from_track(db: Session, track_id: int, user: User | None = 
             detail="Polygon has zero or negative area",
         )
 
-    # 7. Save Territory
+    # 7. Start capture transaction logic
+    # Serialize concurrent captures to avoid phantom reads
+    db.execute(text("SELECT pg_advisory_xact_lock(102)"))
+
+    # 8. Save Territory initially
     territory = VirtualTerritory(
         track_id=track_id,
         owner_id=track.user_id,
@@ -136,10 +140,68 @@ def create_territory_from_track(db: Session, track_id: int, user: User | None = 
     )
     db.add(territory)
     try:
-        db.commit()
+        db.flush()
     except IntegrityError:
         db.rollback()
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Territory already exists for this track")
+
+    try:
+        # 9. Find overlapping territories and lock them
+        MIN_TERRITORY_AREA_M2 = 50.0
+
+        locked_ids = db.scalars(
+            text("""
+                SELECT id FROM virtual_territories 
+                WHERE ST_Intersects(geometry, ST_GeomFromText(:wkt, 4326)) 
+                AND id != :new_id 
+                FOR UPDATE
+            """),
+            {"wkt": polygon_result["wkt"], "new_id": territory.id}
+        ).all()
+
+        if locked_ids:
+            # 10. Update geometries and calculate new areas using CTE
+            # Note: ST_Difference could return EMPTY, CollectionExtract preserves only polygonal
+            update_query = text("""
+                WITH diff AS (
+                    SELECT 
+                        id,
+                        ST_Multi(
+                            ST_CollectionExtract(
+                                ST_MakeValid(
+                                    ST_Difference(geometry, ST_GeomFromText(:wkt, 4326))
+                                ), 3
+                            )
+                        ) AS new_geom
+                    FROM virtual_territories
+                    WHERE id = ANY(:locked_ids)
+                )
+                UPDATE virtual_territories vt
+                SET 
+                    geometry = diff.new_geom,
+                    area_m2 = ST_Area(diff.new_geom::geography)
+                FROM diff
+                WHERE vt.id = diff.id
+                RETURNING vt.id, vt.area_m2
+            """)
+            
+            updated_rows = db.execute(
+                update_query,
+                {"wkt": polygon_result["wkt"], "locked_ids": list(locked_ids)}
+            ).mappings().all()
+
+            # 11. Delete those that are below the minimum area (including EMPTY geometries which have 0 area)
+            to_delete = [row["id"] for row in updated_rows if float(row["area_m2"]) < MIN_TERRITORY_AREA_M2]
+            if to_delete:
+                db.execute(
+                    text("DELETE FROM virtual_territories WHERE id = ANY(:del_ids)"),
+                    {"del_ids": to_delete}
+                )
+
+        db.commit()
+    except Exception as e:
+        db.rollback()
+        raise e
     db.refresh(territory)
 
     t_dict = {

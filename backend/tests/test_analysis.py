@@ -8,6 +8,13 @@ client = TestClient(app, headers={"X-User": "test-suite"})
 
 
 def _create_territory(coords: list[tuple[float, float]]) -> int:
+    from app.database import SessionLocal
+    from app.models.territory import VirtualTerritory
+    from app.models.track import Track
+    from geoalchemy2.elements import WKTElement
+    import sqlalchemy as sa
+    
+    # Bypass API capture mechanics
     track_resp = client.post("/tracks", json={"sport_type": "running"})
     track_id = track_resp.json()["id"]
     base_time = datetime(2026, 9, 25, 10, 0, 0, tzinfo=timezone.utc)
@@ -18,9 +25,25 @@ def _create_territory(coords: list[tuple[float, float]]) -> int:
             "timestamp": (base_time + timedelta(seconds=i * 10)).isoformat(),
         })
     client.post(f"/tracks/{track_id}/finish")
-    terr_resp = client.post(f"/tracks/{track_id}/territory")
-    assert terr_resp.status_code == 201
-    return terr_resp.json()["id"]
+    
+    wkt = "MULTIPOLYGON(((" + ",".join([f"{lon} {lat}" for lat, lon in coords]) + ")))"
+    
+    db = SessionLocal()
+    track = db.query(Track).filter(Track.id == track_id).first()
+    res = db.execute(sa.text("SELECT ST_Area(ST_GeomFromText(:wkt, 4326)::geography)"), {"wkt": wkt}).scalar()
+    
+    t = VirtualTerritory(
+        track_id=track_id,
+        owner_id=track.user_id,
+        geometry=WKTElement(wkt, srid=4326),
+        area_m2=res
+    )
+    db.add(t)
+    db.commit()
+    db.refresh(t)
+    tid = t.id
+    db.close()
+    return tid
 
 
 @pytest.fixture(scope="module")
