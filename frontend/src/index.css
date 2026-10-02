@@ -99,3 +99,40 @@ body {
   margin: 0.5rem 0 0;
   font-size: 0.9rem;
 }
+
+.pagination {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 1rem;
+  margin-top: 0.5rem;
+  padding: 0.5rem;
+  background: white;
+  border: 1px solid #eee;
+  border-radius: 4px;
+}
+
+.pagination__btn {
+  border: 1px solid #ddd;
+  background: #f8f9fa;
+  padding: 0.25rem 0.5rem;
+  border-radius: 4px;
+  cursor: pointer;
+  font-size: 1rem;
+  transition: background 0.2s;
+}
+
+.pagination__btn:hover:not(:disabled) {
+  background: #e9ecef;
+}
+
+.pagination__btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.pagination__info {
+  font-size: 0.9rem;
+  color: #555;
+}
+

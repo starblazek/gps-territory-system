@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react';
 import MapComponent from './MapComponent';
 
 const API_BASE = 'http://localhost:8000';
+const TRACKS_PER_PAGE = 20;
 
 function App() {
   const [tracksGeoJSON, setTracksGeoJSON] = useState<any>(null);
@@ -15,6 +16,18 @@ function App() {
 
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
+
+  const [currentTrackPage, setCurrentTrackPage] = useState<number>(1);
+
+  // Edge case: if tracksGeoJSON changes and current page exceeds total pages, clamp it.
+  useEffect(() => {
+    const total = tracksGeoJSON?.features?.length ?? 0;
+    if (total === 0) return;
+    const totalPages = Math.ceil(total / TRACKS_PER_PAGE);
+    if (currentTrackPage > totalPages) {
+      setCurrentTrackPage(totalPages);
+    }
+  }, [tracksGeoJSON]); // intentionally omitting currentTrackPage to avoid loop
 
   const headers = { "X-User": "default_runner" };
 
@@ -80,6 +93,14 @@ function App() {
     setSelectedTrackId(null);
   };
 
+  // Derived pagination values (not state — recomputed on every render)
+  const allTracks = tracksGeoJSON?.features ?? [];
+  const totalTrackPages = Math.max(1, Math.ceil(allTracks.length / TRACKS_PER_PAGE));
+  const visibleTracks = allTracks.slice(
+    (currentTrackPage - 1) * TRACKS_PER_PAGE,
+    currentTrackPage * TRACKS_PER_PAGE,
+  );
+
   return (
     <>
       <header className="header">
@@ -114,7 +135,7 @@ function App() {
             <>
               <div className="list-section">
                 <h3>Tracks</h3>
-                {tracksGeoJSON?.features?.map((f: any) => (
+                {visibleTracks.map((f: any) => (
                   <div
                     key={f.properties.id}
                     className={`list-item ${selectedTrackId === f.properties.id ? 'selected' : ''}`}
@@ -123,6 +144,23 @@ function App() {
                     Track #{f.properties.id}
                   </div>
                 ))}
+                {totalTrackPages > 1 && (
+                  <div className="pagination">
+                    <button
+                      className="pagination__btn"
+                      onClick={() => setCurrentTrackPage(p => p - 1)}
+                      disabled={currentTrackPage === 1}
+                    >←</button>
+                    <span className="pagination__info">
+                      {currentTrackPage} / {totalTrackPages}
+                    </span>
+                    <button
+                      className="pagination__btn"
+                      onClick={() => setCurrentTrackPage(p => p + 1)}
+                      disabled={currentTrackPage === totalTrackPages}
+                    >→</button>
+                  </div>
+                )}
               </div>
 
               <div className="list-section">
