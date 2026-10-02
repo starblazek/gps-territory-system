@@ -80,11 +80,20 @@ export default function MapComponent({
         />
       )}
 
-      {selectedTerritory && (
+      {territoriesGeoJSON && (
         <GeoJSON
-          key={`territory-${selectedTerritoryId}`}
-          data={selectedTerritory}
-          style={{ color: '#ff8800', weight: 2, fillColor: '#ff8800', fillOpacity: 0.4 }}
+          key={`territories-${selectedTerritoryId}`}
+          data={territoriesGeoJSON}
+          style={(feature) => {
+            const isSelected = feature?.properties?.id === selectedTerritoryId;
+            const isMine = feature?.properties?.is_mine;
+            return {
+              color: isMine ? '#2196f3' : '#f44336',
+              weight: isSelected ? 4 : 2,
+              fillColor: isMine ? '#2196f3' : '#f44336',
+              fillOpacity: isSelected ? 0.6 : 0.2
+            };
+          }}
           onEachFeature={(feature, layer) => layer.on('click', () => onSelectTerritory(feature.properties.id))}
         />
       )}

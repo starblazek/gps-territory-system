@@ -115,3 +115,37 @@ def test_analysis_same_id(territory_a):
 def test_analysis_missing_territory(territory_a):
     resp = client.get(f"/territories/{territory_a}/intersection/999999")
     assert resp.status_code == 404
+
+
+def test_analysis_access_restriction(territory_a):
+    from app.database import SessionLocal
+    db_session = SessionLocal()
+    from app.models.user import User
+    from app.models.track import Track
+    from app.models.territory import VirtualTerritory
+    from geoalchemy2.elements import WKTElement
+    from datetime import datetime, timezone
+
+    # Create User B and Territory B
+    user_b = User(username="user_b_analysis")
+    db_session.add(user_b)
+    db_session.commit()
+
+    track_b = Track(user_id=user_b.id, sport_type="running", geometry=WKTElement("LINESTRING(10 10, 11 11)", srid=4326))
+    db_session.add(track_b)
+    db_session.commit()
+
+    terr_b = VirtualTerritory(track_id=track_b.id, owner_id=user_b.id, area_m2=100.0, geometry=WKTElement("POLYGON((10 10, 11 10, 11 11, 10 11, 10 10))", srid=4326), created_at=datetime.now(timezone.utc))
+    db_session.add(terr_b)
+    db_session.commit()
+
+    # Client is logged in as User A (from territory_a setup)
+    # Attempt to analyze territory_a (owned by A) with terr_b (owned by B)
+    from fastapi.testclient import TestClient
+    from app.main import app
+    client = TestClient(app, headers={"X-User": "test-suite-analysis"})
+    
+    resp = client.get(f"/territories/analysis/{territory_a}/{terr_b.id}")
+    assert resp.status_code == 404
+
+    db_session.close()

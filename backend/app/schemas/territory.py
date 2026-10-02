@@ -5,8 +5,8 @@ from pydantic import BaseModel, ConfigDict
 class TerritoryResponse(BaseModel):
     id: int
     track_id: int
-    owner_id: int
     area_m2: float
+    is_mine: bool
     created_at: datetime
 
     model_config = ConfigDict(from_attributes=True)

@@ -69,3 +69,5 @@ def test_get_geojson_tracks_and_territories():
     terr_feature = next((f for f in terr_data["features"] if f["properties"]["track_id"] == track_id), None)
     assert terr_feature is not None
     assert terr_feature["geometry"]["type"] == "Polygon"
+    assert "is_mine" in terr_feature["properties"]
+    assert terr_feature["properties"]["is_mine"] is True

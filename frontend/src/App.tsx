@@ -180,7 +180,7 @@ function App() {
                       className={`list-item ${selectedTerritoryId === f.properties.id ? 'selected' : ''}`}
                       onClick={() => handleSelectTerritory(f.properties.id)}
                     >
-                      Territory #{f.properties.id} (Track #{f.properties.track_id})
+                      Территория #{f.properties.id} {f.properties.is_mine ? '— Моя' : '— Чужая'}
                     </div>
                   ))
                 )}

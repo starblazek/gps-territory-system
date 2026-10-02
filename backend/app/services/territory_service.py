@@ -142,7 +142,14 @@ def create_territory_from_track(db: Session, track_id: int, user: User | None = 
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Territory already exists for this track")
     db.refresh(territory)
 
-    return TerritoryResponse.model_validate(territory)
+    t_dict = {
+        "id": territory.id,
+        "track_id": territory.track_id,
+        "area_m2": territory.area_m2,
+        "created_at": territory.created_at,
+        "is_mine": True
+    }
+    return TerritoryResponse(**t_dict)
 
 
 def get_territories(
@@ -152,8 +159,6 @@ def get_territories(
     user: User | None = None,
 ) -> list[TerritoryResponse]:
     query = db.query(VirtualTerritory)
-    if user is not None:
-        query = query.filter(VirtualTerritory.owner_id == user.id)
 
     if time_from:
         query = query.filter(VirtualTerritory.created_at >= time_from)
@@ -163,4 +168,14 @@ def get_territories(
     query = query.order_by(VirtualTerritory.created_at.asc())
 
     territories = query.all()
-    return [TerritoryResponse.model_validate(t) for t in territories]
+    result = []
+    for t in territories:
+        t_dict = {
+            "id": t.id,
+            "track_id": t.track_id,
+            "area_m2": t.area_m2,
+            "created_at": t.created_at,
+            "is_mine": (user is not None and t.owner_id == user.id)
+        }
+        result.append(TerritoryResponse(**t_dict))
+    return result

@@ -42,7 +42,7 @@ def get_territories_geojson(
     user: User = Depends(current_user_dependency),
 ):
     """Return all territories as a GeoJSON FeatureCollection."""
-    territories = db.query(VirtualTerritory.id, VirtualTerritory.track_id, VirtualTerritory.area_m2, func.ST_AsGeoJSON(VirtualTerritory.geometry).label("geojson")).join(Track).filter(Track.user_id == user.id).all()
+    territories = db.query(VirtualTerritory.id, VirtualTerritory.track_id, VirtualTerritory.area_m2, VirtualTerritory.owner_id, func.ST_AsGeoJSON(VirtualTerritory.geometry).label("geojson")).all()
     
     features = []
     for t in territories:
@@ -54,7 +54,8 @@ def get_territories_geojson(
                     "id": t.id,
                     "track_id": t.track_id,
                     "area_m2": t.area_m2,
-                    "type": "territory"
+                    "type": "territory",
+                    "is_mine": (user is not None and t.owner_id == user.id)
                 }
             })
             

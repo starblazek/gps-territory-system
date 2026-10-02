@@ -414,8 +414,8 @@ def test_territory_success():
     assert resp.status_code == 201
     data = resp.json()
     assert data["track_id"] == track_id
-    assert "owner_id" in data
-    assert data["owner_id"] > 0
+    assert "is_mine" in data
+    assert data["is_mine"] is True
     assert data["area_m2"] > 0
     assert "id" in data
 
@@ -689,5 +689,77 @@ def test_territory_owner_independence():
         assert saved.track_id == track.id
         assert saved.owner_id == user_b.id
         assert saved.owner_id != saved.track.user_id
+    finally:
+        db.close()
+
+
+def test_global_territory_visibility():
+    from app.database import SessionLocal
+    from app.models.user import User
+    from app.models.track import Track
+    from app.models.territory import VirtualTerritory
+    from geoalchemy2.elements import WKTElement
+    from datetime import datetime, timezone
+    import uuid
+
+    db = SessionLocal()
+    try:
+        u_str = str(uuid.uuid4())[:8]
+        user_a = User(username=f"user_a_{u_str}")
+        user_b = User(username=f"user_b_{u_str}")
+        db.add(user_a)
+        db.add(user_b)
+        db.commit()
+
+        # Track and Territory A
+        track_a = Track(user_id=user_a.id, sport_type="running", geometry=WKTElement("LINESTRING(0 0, 1 1)", srid=4326))
+        db.add(track_a)
+        db.commit()
+        terr_a = VirtualTerritory(track_id=track_a.id, owner_id=user_a.id, area_m2=100.0, geometry=WKTElement("POLYGON((0 0, 1 0, 1 1, 0 1, 0 0))", srid=4326), created_at=datetime.now(timezone.utc))
+        db.add(terr_a)
+        db.commit()
+
+        # Track and Territory B
+        track_b = Track(user_id=user_b.id, sport_type="running", geometry=WKTElement("LINESTRING(2 2, 3 3)", srid=4326))
+        db.add(track_b)
+        db.commit()
+        terr_b = VirtualTerritory(track_id=track_b.id, owner_id=user_b.id, area_m2=100.0, geometry=WKTElement("POLYGON((2 2, 3 2, 3 3, 2 3, 2 2))", srid=4326), created_at=datetime.now(timezone.utc))
+        db.add(terr_b)
+        db.commit()
+
+        # Test GET /geojson/territories as user A
+        from fastapi.testclient import TestClient
+        from app.main import app
+        client_a = TestClient(app, headers={"X-User": user_a.username})
+        
+        resp_a = client_a.get("/geojson/territories")
+        assert resp_a.status_code == 200
+        data_a = resp_a.json()
+        
+        feat_a = next(f for f in data_a["features"] if f["properties"]["id"] == terr_a.id)
+        feat_b = next(f for f in data_a["features"] if f["properties"]["id"] == terr_b.id)
+        
+        assert feat_a["properties"]["is_mine"] is True
+        assert feat_b["properties"]["is_mine"] is False
+
+        # Test GET /geojson/territories as user B
+        client_b = TestClient(app, headers={"X-User": user_b.username})
+        resp_b = client_b.get("/geojson/territories")
+        data_b = resp_b.json()
+        
+        feat_a_b = next(f for f in data_b["features"] if f["properties"]["id"] == terr_a.id)
+        feat_b_b = next(f for f in data_b["features"] if f["properties"]["id"] == terr_b.id)
+        
+        assert feat_a_b["properties"]["is_mine"] is False
+        assert feat_b_b["properties"]["is_mine"] is True
+
+        # Test GET /territories as user A
+        list_resp_a = client_a.get("/territories")
+        list_data_a = list_resp_a.json()
+        list_a = next(t for t in list_data_a if t["id"] == terr_a.id)
+        list_b = next(t for t in list_data_a if t["id"] == terr_b.id)
+        assert list_a["is_mine"] is True
+        assert list_b["is_mine"] is False
+
     finally:
         db.close()
