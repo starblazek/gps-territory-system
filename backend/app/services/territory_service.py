@@ -99,7 +99,7 @@ def create_territory_from_track(db: Session, track_id: int, user: User | None = 
             )
             SELECT
                 ST_GeometryType(geom) AS geom_type,
-                ST_AsText(geom) AS wkt,
+                ST_AsText(ST_Multi(geom)) AS wkt,
                 ST_Area(geom::geography) AS area_m2
             FROM valid_poly
             """

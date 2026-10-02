@@ -763,3 +763,36 @@ def test_global_territory_visibility():
 
     finally:
         db.close()
+
+def test_territory_is_multipolygon():
+    from app.database import SessionLocal
+    from app.models.territory import VirtualTerritory
+    from fastapi.testclient import TestClient
+    from app.main import app
+
+    client = TestClient(app, headers={"X-User": "test-suite-multipolygon"})
+
+    # Create track
+    resp = client.post("/tracks", json={"sport_type": "running"})
+    track_id = resp.json()["id"]
+
+    # Add points
+    client.post(f"/tracks/{track_id}/points", json={"latitude": 10.0, "longitude": 10.0, "timestamp": "2024-01-01T10:00:00Z"})
+    client.post(f"/tracks/{track_id}/points", json={"latitude": 10.1, "longitude": 10.0, "timestamp": "2024-01-01T10:01:00Z"})
+    client.post(f"/tracks/{track_id}/points", json={"latitude": 10.1, "longitude": 10.1, "timestamp": "2024-01-01T10:02:00Z"})
+    client.post(f"/tracks/{track_id}/points", json={"latitude": 10.0, "longitude": 10.1, "timestamp": "2024-01-01T10:03:00Z"})
+    client.post(f"/tracks/{track_id}/points", json={"latitude": 10.0, "longitude": 10.0, "timestamp": "2024-01-01T10:04:00Z"})
+    client.post(f"/tracks/{track_id}/finish")
+
+    # Create territory
+    terr_resp = client.post(f"/tracks/{track_id}/territory")
+    assert terr_resp.status_code == 201
+
+    # Verify via DB
+    db = SessionLocal()
+    try:
+        from sqlalchemy import text
+        res = db.execute(text("SELECT ST_GeometryType(geometry) as geom_type FROM virtual_territories WHERE track_id = :tid"), {"tid": track_id}).mappings().first()
+        assert res["geom_type"] == "ST_MultiPolygon"
+    finally:
+        db.close()
