@@ -5,6 +5,7 @@ from pydantic import BaseModel, ConfigDict
 class TerritoryResponse(BaseModel):
     id: int
     track_id: int
+    owner_id: int
     area_m2: float
     created_at: datetime
 

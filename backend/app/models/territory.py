@@ -10,6 +10,10 @@ class VirtualTerritory(Base):
     __tablename__ = "virtual_territories"
 
     id: Mapped[int] = mapped_column(primary_key=True, index=True)
+    # The current owner of this territory
+    owner_id: Mapped[int] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
+    )
     # One track -> max one territory
     track_id: Mapped[int] = mapped_column(
         ForeignKey("tracks.id", ondelete="CASCADE"), unique=True, nullable=False, index=True
@@ -25,3 +29,4 @@ class VirtualTerritory(Base):
     )
 
     track = relationship("Track")
+    owner = relationship("User")

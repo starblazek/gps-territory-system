@@ -414,6 +414,8 @@ def test_territory_success():
     assert resp.status_code == 201
     data = resp.json()
     assert data["track_id"] == track_id
+    assert "owner_id" in data
+    assert data["owner_id"] > 0
     assert data["area_m2"] > 0
     assert "id" in data
 
@@ -649,3 +651,43 @@ def test_batch_points_idempotency_with_uuid():
     # Verify total points count
     summary = client.get(f"/tracks/{track_id}/summary")
     assert summary.json()["points_count"] == 3
+
+
+def test_territory_owner_independence():
+    from app.database import SessionLocal
+    from app.models.user import User
+    from app.models.track import Track
+    from app.models.territory import VirtualTerritory
+    from geoalchemy2.elements import WKTElement
+    from datetime import datetime, timezone
+    import uuid
+
+    db = SessionLocal()
+    try:
+        u_str = str(uuid.uuid4())[:8]
+        user_a = User(username=f"user_a_{u_str}")
+        user_b = User(username=f"user_b_{u_str}")
+        db.add(user_a)
+        db.add(user_b)
+        db.commit()
+
+        track = Track(user_id=user_a.id, sport_type="running", geometry=WKTElement("LINESTRING(0 0, 1 1)", srid=4326))
+        db.add(track)
+        db.commit()
+
+        territory = VirtualTerritory(
+            track_id=track.id,
+            owner_id=user_b.id,
+            area_m2=100.0,
+            geometry=WKTElement("POLYGON((0 0, 1 0, 1 1, 0 1, 0 0))", srid=4326),
+            created_at=datetime.now(timezone.utc)
+        )
+        db.add(territory)
+        db.commit()
+
+        saved = db.query(VirtualTerritory).filter(VirtualTerritory.id == territory.id).first()
+        assert saved.track_id == track.id
+        assert saved.owner_id == user_b.id
+        assert saved.owner_id != saved.track.user_id
+    finally:
+        db.close()

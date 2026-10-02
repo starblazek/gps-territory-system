@@ -19,8 +19,7 @@ def analyze_territory_intersection(db: Session, id_a: int, id_b: int, user: User
         owned_ids = {
             row[0]
             for row in db.query(VirtualTerritory.id)
-            .join(Track, VirtualTerritory.track_id == Track.id)
-            .filter(VirtualTerritory.id.in_([id_a, id_b]), Track.user_id == user.id)
+            .filter(VirtualTerritory.id.in_([id_a, id_b]), VirtualTerritory.owner_id == user.id)
             .all()
         }
         if owned_ids != {id_a, id_b}:

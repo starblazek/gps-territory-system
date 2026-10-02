@@ -129,6 +129,7 @@ def create_territory_from_track(db: Session, track_id: int, user: User | None = 
     # 7. Save Territory
     territory = VirtualTerritory(
         track_id=track_id,
+        owner_id=track.user_id,
         geometry=WKTElement(polygon_result["wkt"], srid=4326),
         area_m2=area_m2,
         created_at=datetime.now(timezone.utc),
@@ -150,9 +151,9 @@ def get_territories(
     time_to: datetime | None = None,
     user: User | None = None,
 ) -> list[TerritoryResponse]:
-    query = db.query(VirtualTerritory).join(Track, VirtualTerritory.track_id == Track.id)
+    query = db.query(VirtualTerritory)
     if user is not None:
-        query = query.filter(Track.user_id == user.id)
+        query = query.filter(VirtualTerritory.owner_id == user.id)
 
     if time_from:
         query = query.filter(VirtualTerritory.created_at >= time_from)
