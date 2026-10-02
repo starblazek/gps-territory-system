@@ -13,24 +13,36 @@ function App() {
   const [trackSummary, setTrackSummary] = useState<any>(null);
   const [selectedTerritoryData, setSelectedTerritoryData] = useState<any>(null);
 
+  const [loading, setLoading] = useState<boolean>(true);
+  const [error, setError] = useState<string | null>(null);
+
   const headers = { "X-User": "default_runner" };
 
   useEffect(() => {
-    fetch(`${API_BASE}/geojson/tracks`, { headers })
-      .then(res => {
-        if (!res.ok) throw new Error("Failed to fetch tracks GeoJSON");
+    setLoading(true);
+    setError(null);
+
+    Promise.all([
+      fetch(`${API_BASE}/geojson/tracks`, { headers }).then(res => {
+        if (!res.ok) throw new Error(`Tracks: ${res.status} ${res.statusText}`);
         return res.json();
-      })
-      .then(data => setTracksGeoJSON(data))
-      .catch(err => console.error("Error fetching tracks GeoJSON:", err));
-      
-    fetch(`${API_BASE}/geojson/territories`, { headers })
-      .then(res => {
-        if (!res.ok) throw new Error("Failed to fetch territories GeoJSON");
+      }),
+      fetch(`${API_BASE}/geojson/territories`, { headers }).then(res => {
+        if (!res.ok) throw new Error(`Territories: ${res.status} ${res.statusText}`);
         return res.json();
+      }),
+    ])
+      .then(([tracksData, territoriesData]) => {
+        setTracksGeoJSON(tracksData);
+        setTerritoriesGeoJSON(territoriesData);
       })
-      .then(data => setTerritoriesGeoJSON(data))
-      .catch(err => console.error("Error fetching territories GeoJSON:", err));
+      .catch(err => {
+        console.error('Failed to load map data:', err);
+        setError('Не удалось загрузить данные. Проверьте, запущен ли сервер.');
+      })
+      .finally(() => {
+        setLoading(false);
+      });
   }, []);
 
   useEffect(() => {
@@ -85,50 +97,67 @@ function App() {
           />
         </div>
         <aside className="sidebar">
-          <div className="list-section">
-            <h3>Tracks</h3>
-            {tracksGeoJSON?.features?.map((f: any) => (
-              <div 
-                key={f.properties.id}
-                className={`list-item ${selectedTrackId === f.properties.id ? 'selected' : ''}`}
-                onClick={() => handleSelectTrack(f.properties.id)}
-              >
-                Track #{f.properties.id}
-              </div>
-            ))}
-          </div>
-
-          <div className="list-section">
-            <h3>Territories</h3>
-            {territoriesGeoJSON?.features?.map((f: any) => (
-              <div 
-                key={f.properties.id}
-                className={`list-item ${selectedTerritoryId === f.properties.id ? 'selected' : ''}`}
-                onClick={() => handleSelectTerritory(f.properties.id)}
-              >
-                Territory #{f.properties.id} (Track #{f.properties.track_id})
-              </div>
-            ))}
-          </div>
-
-          {trackSummary && (
-            <div className="details-card">
-              <h4>Track Summary</h4>
-              <p><strong>ID:</strong> {trackSummary.track_id}</p>
-              <p><strong>Distance:</strong> {trackSummary.distance_m?.toFixed(2)} m</p>
-              <p><strong>Duration:</strong> {trackSummary.duration_seconds} s</p>
-              <p><strong>Avg Speed:</strong> {trackSummary.average_speed_kmh?.toFixed(2)} km/h</p>
-              <p><strong>Points:</strong> {trackSummary.points_count}</p>
+          {loading && (
+            <div className="status-message">
+              Загрузка данных...
             </div>
           )}
 
-          {selectedTerritoryData && (
-            <div className="details-card">
-              <h4>Territory Details</h4>
-              <p><strong>ID:</strong> {selectedTerritoryData.id}</p>
-              <p><strong>Track ID:</strong> {selectedTerritoryData.track_id}</p>
-              <p><strong>Area:</strong> {selectedTerritoryData.area_m2?.toFixed(2)} m²</p>
+          {!loading && error && (
+            <div className="status-message status-message--error">
+              <strong>Ошибка</strong>
+              <p>{error}</p>
             </div>
+          )}
+
+          {!loading && !error && (
+            <>
+              <div className="list-section">
+                <h3>Tracks</h3>
+                {tracksGeoJSON?.features?.map((f: any) => (
+                  <div
+                    key={f.properties.id}
+                    className={`list-item ${selectedTrackId === f.properties.id ? 'selected' : ''}`}
+                    onClick={() => handleSelectTrack(f.properties.id)}
+                  >
+                    Track #{f.properties.id}
+                  </div>
+                ))}
+              </div>
+
+              <div className="list-section">
+                <h3>Territories</h3>
+                {territoriesGeoJSON?.features?.map((f: any) => (
+                  <div
+                    key={f.properties.id}
+                    className={`list-item ${selectedTerritoryId === f.properties.id ? 'selected' : ''}`}
+                    onClick={() => handleSelectTerritory(f.properties.id)}
+                  >
+                    Territory #{f.properties.id} (Track #{f.properties.track_id})
+                  </div>
+                ))}
+              </div>
+
+              {trackSummary && (
+                <div className="details-card">
+                  <h4>Track Summary</h4>
+                  <p><strong>ID:</strong> {trackSummary.track_id}</p>
+                  <p><strong>Distance:</strong> {trackSummary.distance_m?.toFixed(2)} m</p>
+                  <p><strong>Duration:</strong> {trackSummary.duration_seconds} s</p>
+                  <p><strong>Avg Speed:</strong> {trackSummary.average_speed_kmh?.toFixed(2)} km/h</p>
+                  <p><strong>Points:</strong> {trackSummary.points_count}</p>
+                </div>
+              )}
+
+              {selectedTerritoryData && (
+                <div className="details-card">
+                  <h4>Territory Details</h4>
+                  <p><strong>ID:</strong> {selectedTerritoryData.id}</p>
+                  <p><strong>Track ID:</strong> {selectedTerritoryData.track_id}</p>
+                  <p><strong>Area:</strong> {selectedTerritoryData.area_m2?.toFixed(2)} m²</p>
+                </div>
+              )}
+            </>
           )}
         </aside>
       </main>
