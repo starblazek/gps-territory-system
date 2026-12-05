@@ -1,6 +1,6 @@
 # Архитектура проекта
 
-Коротко о том, как устроен проект и какая база используется.
+Коротко о том, как устроен проект, какая база данных используется и как проходит захват территории.
 
 ## Из чего всё состоит
 
@@ -15,28 +15,107 @@
 
 ---
 
-## База данных
+## Схема базы данных
 
 Координаты хранятся в WGS-84 (`EPSG:4326`), а расстояния и площади считаются в метрах через приведение геометрии к `geography`.
 
-### Таблицы и связи
+```mermaid
+erDiagram
+    users ||--o{ tracks : writes
+    users ||--o{ virtual_territories : owns
+    users ||--o{ game_events : triggers
+    tracks ||--o{ track_points : contains
+    tracks ||--o| virtual_territories : forms
 
-- **`users`** (`id`, `username`, `hashed_password`, `email`, `display_name`, `created_at`)
-  - Пользователи системы. `username` и `email` уникальны.
-  - Один пользователь может записывать много треков (`tracks`), владеть множеством территорий (`virtual_territories`) и совершать игровые события (`game_events`).
+    users {
+        int id PK
+        string username UK
+        string hashed_password
+        string email UK
+        string display_name
+        datetime created_at
+    }
 
-- **`tracks`** (`id`, `user_id -> users.id`, `started_at`, `finished_at`, `sport_type`, `geometry`)
-  - Записанные маршруты. `geometry` имеет тип `LINESTRING (4326)` и строится после завершения трека.
-  - Состоит из множества точек (`track_points`) и может сформировать максимум одну территорию (`virtual_territories`, связь 1:1).
+    tracks {
+        int id PK
+        int user_id FK
+        datetime started_at
+        datetime finished_at
+        string sport_type
+        geometry geometry
+    }
 
-- **`track_points`** (`id`, `track_id -> tracks.id`, `client_point_id`, `timestamp`, `location`, `accuracy`, `speed`)
-  - Отдельные GPS-точки маршрута (`location` — `POINT (4326)`).
-  - Стоит уникальное ограничение на пару `(track_id, client_point_id)`, чтобы при повторной отправке точек с телефона не появлялись дубли.
+    track_points {
+        int id PK
+        int track_id FK
+        string client_point_id
+        datetime timestamp
+        geometry location
+        float accuracy
+        float speed
+    }
 
-- **`virtual_territories`** (`id`, `owner_id -> users.id`, `track_id -> tracks.id`, `area_m2`, `geometry`, `created_at`)
-  - Захваченные зоны (`geometry` — `MULTIPOLYGON (4326)`, `area_m2` — площадь в м²).
-  - Поле `track_id` уникально: один завершённый трек даёт не больше одной территории.
-  - Территория создаётся, если в треке от 4 точек и расстояние между стартом и финишем не больше `50.0` м. Пересечения с чужими зонами вырезаются через `ST_Difference`, а оставшиеся куски меньше `50.0` м² удаляются.
+    virtual_territories {
+        int id PK
+        int owner_id FK
+        int track_id FK
+        float area_m2
+        geometry geometry
+        datetime created_at
+    }
 
-- **`game_events`** (`id`, `user_id -> users.id`, `event_type`, `target_user_id -> users.id`, `territory_id`, `track_id`, `area_m2`, `title`, `details`, `created_at`)
-  - Лента игровых событий (создание, захват, урезание или потеря территории, завершение трека).
+    game_events {
+        int id PK
+        int user_id FK
+        string event_type
+        int target_user_id FK
+        int territory_id
+        int track_id
+        float area_m2
+        string title
+        string details
+        datetime created_at
+    }
+```
+
+- В `track_points` стоит уникальное ограничение на пару `(track_id, client_point_id)`, чтобы при повторной отправке точек с телефона не появлялись дубли.
+- В `virtual_territories` поле `track_id` уникально: один завершённый трек даёт не больше одной территории (`geometry` — `MULTIPOLYGON`, `tracks.geometry` — `LINESTRING`, `track_points.location` — `POINT`).
+
+---
+
+## Диаграмма последовательности: захват территории
+
+При вызове `POST /tracks/{track_id}/territory` сервер в одной транзакции проверяет замкнутость маршрута (минимум 4 точки и расстояние между стартом и финишем не больше `50.0` м), строит полигон и вырезает пересекающиеся куски чужих зон через `ST_Difference` (осколки меньше `50.0` м² удаляются).
+
+```mermaid
+sequenceDiagram
+    actor User as Пользователь
+    participant API as FastAPI Router
+    participant Service as TerritoryService
+    participant DB as PostgreSQL PostGIS
+
+    User->>API: POST /tracks/id/territory
+    API->>Service: create_territory_from_track
+    Service->>DB: SELECT track FOR UPDATE
+    Service->>DB: Проверка точек >= 4 и ST_Distance <= 50 м
+    alt Трек не замкнут или мало точек
+        Service-->>API: HTTP 422
+        API-->>User: Ошибка валидации
+    else Трек валиден
+        Service->>DB: Построение MultiPolygon и pg_advisory_xact_lock
+        Service->>DB: Поиск пересечений ST_Intersects FOR UPDATE
+        loop Для каждой пересечённой зоны
+            Service->>DB: ST_Difference и пересчёт ST_Area
+            alt Остаток меньше 50 м2
+                Service->>DB: DELETE FROM virtual_territories
+            else Остаток от 50 м2
+                Service->>DB: UPDATE virtual_territories
+            end
+            Service->>DB: INSERT INTO game_events
+        end
+        Service->>DB: INSERT новой зоны и события territory_created
+        Service->>DB: COMMIT
+        Service-->>API: TerritoryResponse
+        API-->>User: HTTP 201 Created
+    end
+```
