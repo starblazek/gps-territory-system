@@ -1,42 +1,58 @@
-# Territory System - Backend (Этап 1)
+# Territory System — Backend
 
-Бэкенд системы геймифицированного управления виртуальными территориями на основе анализа пространственно-временных данных.
+Серверная часть информационной системы геймифицированного управления виртуальными территориями на основе анализа пространственно-временных данных.
 
-## Стек технологий Этапа 1
+## 🛠 Стек технологий
 
 - **Python 3.14**
-- **FastAPI** — веб-фреймворк и REST API
-- **SQLAlchemy 2.0** — ORM для взаимодействия с базой данных
-- **PostgreSQL 16 + PostGIS 3.4** — реляционная СУБД с поддержкой пространственных данных
-- **GeoAlchemy2** — интеграция геометрий PostGIS с SQLAlchemy
-- **Pydantic v2** — валидация схем данных
-- **Alembic** — управление миграциями базы данных
-- **Docker Compose** — локальное развёртывание СУБД
+- **FastAPI 0.115+** — REST API с автоматической валидацией и OpenAPI документацией
+- **SQLAlchemy 2.0** — современный ORM синтаксис
+- **PostgreSQL 16 + PostGIS 3.4** — пространственная база данных с поддержкой геодезических типов WGS-84
+- **GeoAlchemy2** — интеграция пространственных типов PostGIS с SQLAlchemy
+- **Alembic** — версионирование и миграции схемы БД
+- **PyJWT** — токены доступа стандарта JWT (HS256)
+- **Docker Compose** — контейнеризация базы данных PostGIS
+- **pytest** — автоматизированный тестовый набор (113 тестов)
 
 ## Структура проекта
 
 ```text
 backend/
-├── alembic/              # Конфигурация и скрипты миграций
+├── alembic/              # Миграции схемы БД
+│   └── versions/         # Скрипты ревизий (Users, Tracks, Points, Territories, Events)
 ├── app/
-│   ├── models/           # SQLAlchemy модели (User, Track, TrackPoint)
-│   ├── routers/          # API эндпоинты
-│   ├── schemas/          # Pydantic схемы
-│   ├── services/         # Бизнес-логика (работа с треками и точками)
+│   ├── models/           # SQLAlchemy модели (User, Track, TrackPoint, VirtualTerritory, GameEvent)
+│   ├── routers/          # API контроллеры:
+│   │   ├── auth.py       # Регистрация, логин, demo-login, профиль
+│   │   ├── tracks.py     # Треки, точки, пакетная вставка, расчет сегментов, симуляция
+│   │   ├── territories.py# Формирование территорий и механика захвата
+│   │   ├── territory_analysis.py # Пространственный анализ пересечений
+│   │   ├── territory_list.py     # Получение списка территорий
+│   │   ├── geojson.py    # GeoJSON FeatureCollection для карты
+│   │   ├── events.py     # Хронологическая лента игровых событий
+│   │   └── stats.py      # Дашборд, лидерборд, статистика достижений
+│   ├── schemas/          # Pydantic схемы валидации запросов и ответов
+│   ├── services/         # Бизнес-логика и пространственные алгоритмы:
+│   │   ├── security.py   # Хэширование PBKDF2 и JWT токены
+│   │   ├── track_service.py      # Обработка GPS точек и вычисление LineString
+│   │   ├── territory_service.py  # Построение MultiPolygon, ST_Difference захват
+│   │   ├── territory_analysis.py # ST_Intersection, ST_Area
+│   │   ├── simulation_service.py # Симуляция спортивных маршрутов в Оренбурге
+│   │   └── stats_service.py      # Расчет лидерборда, дашборда и ачивок
 │   ├── database.py       # Подключение к БД и сессии
-│   └── main.py           # Точка входа FastAPI
-├── .env                  # Переменные окружения
-├── .env.example          # Пример переменных окружения
-├── .gitignore
-├── alembic.ini           # Конфигурация Alembic
-├── docker-compose.yml    # Контейнер PostgreSQL + PostGIS
+│   ├── dependencies.py   # JWT авторизация + fallback на X-User для тестов
+│   └── main.py           # Точка входа приложения
+├── scripts/
+│   └── seed_demo_data.py # Заполнение демонстрационными данными
+├── tests/                # 113 тестов pytest
+├── docker-compose.yml    # Контейнер PostGIS
 ├── requirements.txt      # Зависимости Python
-└── README.md
+└── alembic.ini           # Конфигурация миграций
 ```
 
-## Запуск проекта
+## Запуск и тестирование
 
-1. **Запуск базы данных PostGIS**:
+1. **Запуск базы данных**:
    ```bash
    docker compose up -d
    ```
@@ -46,12 +62,24 @@ backend/
    alembic upgrade head
    ```
 
-3. **Запуск сервера**:
+3. **Генерация демонстрационных данных**:
+   ```bash
+   python scripts/seed_demo_data.py
+   ```
+
+4. **Запуск API сервера**:
    ```bash
    uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
+   ```
+
+5. **Запуск тестов**:
+   ```bash
+   $env:TEST_DATABASE_URL = "postgresql+psycopg://postgres:postgres@localhost:5432/territory_test"
+   pytest tests/
    ```
 
 ## Документация API
 
 - Swagger UI: [http://localhost:8000/docs](http://localhost:8000/docs)
+- ReDoc: [http://localhost:8000/redoc](http://localhost:8000/redoc)
 - Health check: [http://localhost:8000/health](http://localhost:8000/health)
