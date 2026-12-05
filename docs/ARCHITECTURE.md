@@ -89,33 +89,21 @@ erDiagram
 
 ```mermaid
 sequenceDiagram
-    actor User as Пользователь
-    participant API as FastAPI Router
-    participant Service as TerritoryService
-    participant DB as PostgreSQL PostGIS
+    participant Client as Клиент
+    participant API as Бэкенд
+    participant DB as PostGIS
 
-    User->>API: POST /tracks/id/territory
-    API->>Service: create_territory_from_track
-    Service->>DB: SELECT track FOR UPDATE
-    Service->>DB: Проверка точек >= 4 и ST_Distance <= 50 м
-    alt Трек не замкнут или мало точек
-        Service-->>API: HTTP 422
-        API-->>User: Ошибка валидации
-    else Трек валиден
-        Service->>DB: Построение MultiPolygon и pg_advisory_xact_lock
-        Service->>DB: Поиск пересечений ST_Intersects FOR UPDATE
-        loop Для каждой пересечённой зоны
-            Service->>DB: ST_Difference и пересчёт ST_Area
-            alt Остаток меньше 50 м2
-                Service->>DB: DELETE FROM virtual_territories
-            else Остаток от 50 м2
-                Service->>DB: UPDATE virtual_territories
-            end
-            Service->>DB: INSERT INTO game_events
-        end
-        Service->>DB: INSERT новой зоны и события territory_created
-        Service->>DB: COMMIT
-        Service-->>API: TerritoryResponse
-        API-->>User: HTTP 201 Created
+    Client->>API: POST /tracks/id/territory
+    API->>DB: Проверка трека и замкнутости
+    alt Трек не замкнут или меньше 4 точек
+        DB-->>API: Ошибка проверки
+        API-->>Client: HTTP 422
+    else Трек подходит
+        API->>DB: Построение полигона MultiPolygon
+        API->>DB: Поиск пересечений с чужими зонами
+        API->>DB: Вырезание пересечений ST_Difference
+        API->>DB: Сохранение зоны и событий в game_events
+        DB-->>API: Готово
+        API-->>Client: HTTP 201 Created
     end
 ```
