@@ -56,7 +56,8 @@
    - **Транзакционная изоляция**: строгие блокировки `FOR UPDATE` и advisory locks для предотвращения race conditions.
 
 4. **История игровых действий (Audit & Activity Feed)**:
-   - Фиксация событий: создание территории (`territory_created`), захват чужой зоны (`territory_captured`), урезание зоны соперника (`territory_trimmed`), полная потеря зоны (`territory_lost`), завершение трека (`track_completed`).
+   - События отправляются из API через PostgreSQL `pg_notify` (канал `game_events`) и сохраняются в БД отдельным приложением `backend/event_worker`.
+   - Фиксация событий: создание территории (`territory_created`), урезание зоны (`territory_trimmed`), полная потеря или поглощение зоны (`territory_lost`), завершение трека (`track_completed`).
    - Хронологическая лента с возможностью фильтрации "Только мои действия".
 
 5. **Дашборд, профиль и достижения**:
@@ -108,7 +109,15 @@ uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
 - Swagger UI документация: [http://localhost:8000/docs](http://localhost:8000/docs)
 - Health check: [http://localhost:8000/health](http://localhost:8000/health)
 
-### 5. Запуск Frontend клиента
+### 5. Запуск обработчика событий (event_worker)
+В отдельном терминале из папки `backend/`:
+```bash
+cd backend
+python -m event_worker
+```
+Он слушает канал `game_events` в PostgreSQL и сохраняет события от API в таблицу `game_events`.
+
+### 6. Запуск Frontend клиента
 ```bash
 cd frontend
 npm install

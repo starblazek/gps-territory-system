@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 from sqlalchemy import func, text
 from sqlalchemy.exc import IntegrityError
 
+from app.events import notify_game_event
 from app.models.track import Track
 from app.models.track_point import TrackPoint
 from app.models.user import User
@@ -197,6 +198,15 @@ def finish_track(db: Session, track_id: int, user: User | None = None) -> TrackR
             )
             WHERE id = :tid
         """), {"tid": track_id})
+
+    notify_game_event(
+        db,
+        event_type="track_completed",
+        user_id=track.user_id,
+        track_id=track.id,
+        title=f"Завершён трек #{track.id}",
+        details=f"Вид активности: {track.sport_type}, точек: {len(points)}",
+    )
 
     db.commit()
     db.refresh(track)

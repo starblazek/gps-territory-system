@@ -1,6 +1,12 @@
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from app.routers import tracks_router, territories_router, territory_analysis_router, territory_list_router
+from app.routers import (
+    tracks_router,
+    territories_router,
+    territory_analysis_router,
+    territory_list_router,
+    events_router,
+)
 from app.routers.geojson import router as geojson_router
 
 app = FastAPI(
@@ -31,3 +37,4 @@ app.include_router(territories_router)
 app.include_router(territory_analysis_router)
 app.include_router(territory_list_router)
 app.include_router(geojson_router)
+app.include_router(events_router)

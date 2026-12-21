@@ -5,6 +5,7 @@ from sqlalchemy import func, text
 from sqlalchemy.exc import IntegrityError
 from geoalchemy2.elements import WKTElement
 
+from app.events import notify_game_event
 from app.models.track import Track
 from app.models.track_point import TrackPoint
 from app.models.territory import VirtualTerritory
@@ -149,16 +150,26 @@ def create_territory_from_track(db: Session, track_id: int, user: User | None = 
         # 9. Find overlapping territories and lock them
         MIN_TERRITORY_AREA_M2 = 50.0
 
-        locked_ids = db.scalars(
+        locked_rows = db.execute(
             text("""
-                SELECT id FROM virtual_territories 
+                SELECT id, owner_id, area_m2 FROM virtual_territories 
                 WHERE ST_Intersects(geometry, ST_GeomFromText(:wkt, 4326)) 
                 AND id != :new_id 
                 FOR UPDATE
             """),
             {"wkt": polygon_result["wkt"], "new_id": territory.id}
-        ).all()
+        ).mappings().all()
+        locked_ids = [row["id"] for row in locked_rows]
+        old_by_id = {
+            row["id"]: {
+                "owner_id": int(row["owner_id"]),
+                "area_m2": float(row["area_m2"]),
+            }
+            for row in locked_rows
+        }
 
+        updated_rows = []
+        to_delete: list[int] = []
         if locked_ids:
             # 10. Update geometries and calculate new areas using CTE
             # Note: ST_Difference could return EMPTY, CollectionExtract preserves only polygonal
@@ -187,7 +198,7 @@ def create_territory_from_track(db: Session, track_id: int, user: User | None = 
             
             updated_rows = db.execute(
                 update_query,
-                {"wkt": polygon_result["wkt"], "locked_ids": list(locked_ids)}
+                {"wkt": polygon_result["wkt"], "locked_ids": locked_ids}
             ).mappings().all()
 
             # 11. Delete those that are below the minimum area (including EMPTY geometries which have 0 area)
@@ -197,6 +208,72 @@ def create_territory_from_track(db: Session, track_id: int, user: User | None = 
                     text("DELETE FROM virtual_territories WHERE id = ANY(:del_ids)"),
                     {"del_ids": to_delete}
                 )
+
+        # 12. Emit transactional pg_notify events (delivered only after commit)
+        notify_game_event(
+            db,
+            event_type="territory_created",
+            user_id=track.user_id,
+            territory_id=territory.id,
+            track_id=track.id,
+            area_m2=territory.area_m2,
+            title=f"Создана территория #{territory.id}",
+            details=f"Площадь: {territory.area_m2:.2f} м² (трек #{track.id})",
+        )
+
+        to_delete_set = set(to_delete)
+        for row in updated_rows:
+            tid = row["id"]
+            old = old_by_id[tid]
+            old_area = old["area_m2"]
+            new_area = float(row["area_m2"])
+            target_owner_id = old["owner_id"]
+            is_self = target_owner_id == track.user_id
+
+            if tid in to_delete_set:
+                title = (
+                    f"Поглощена собственная территория #{tid}"
+                    if is_self
+                    else f"Захвачена и удалена территория #{tid}"
+                )
+                details = (
+                    f"Полностью перекрыта территорией #{territory.id} "
+                    f"(было {old_area:.2f} м²)"
+                )
+                notify_game_event(
+                    db,
+                    event_type="territory_lost",
+                    user_id=track.user_id,
+                    target_user_id=target_owner_id,
+                    territory_id=tid,
+                    track_id=track.id,
+                    area_m2=old_area,
+                    title=title,
+                    details=details,
+                )
+            else:
+                lost_area = max(0.0, old_area - new_area)
+                if lost_area >= 0.01:
+                    title = (
+                        f"Урезана собственная территория #{tid}"
+                        if is_self
+                        else f"Урезана территория #{tid}"
+                    )
+                    details = (
+                        f"Перекрыта территорией #{territory.id}: "
+                        f"потеряно {lost_area:.2f} м², осталось {new_area:.2f} м²"
+                    )
+                    notify_game_event(
+                        db,
+                        event_type="territory_trimmed",
+                        user_id=track.user_id,
+                        target_user_id=target_owner_id,
+                        territory_id=tid,
+                        track_id=track.id,
+                        area_m2=lost_area,
+                        title=title,
+                        details=details,
+                    )
 
         db.commit()
     except Exception as e:

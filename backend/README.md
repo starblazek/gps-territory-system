@@ -21,6 +21,7 @@ backend/
 ├── alembic/              # Миграции схемы БД
 │   └── versions/         # Скрипты ревизий (Users, Tracks, Points, Territories, Events)
 ├── app/
+│   ├── events/           # Отправка уведомлений в PostgreSQL (pg_notify)
 │   ├── models/           # SQLAlchemy модели (User, Track, TrackPoint, VirtualTerritory, GameEvent)
 │   ├── routers/          # API контроллеры:
 │   │   ├── auth.py       # Регистрация, логин, demo-login, профиль
@@ -42,6 +43,10 @@ backend/
 │   ├── database.py       # Подключение к БД и сессии
 │   ├── dependencies.py   # JWT авторизация + fallback на X-User для тестов
 │   └── main.py           # Точка входа приложения
+├── event_worker/         # Отдельное приложение: слушает LISTEN game_events и пишет в БД
+│   ├── __init__.py
+│   ├── __main__.py
+│   └── main.py
 ├── scripts/
 │   └── seed_demo_data.py # Заполнение демонстрационными данными
 ├── tests/                # 113 тестов pytest
@@ -72,7 +77,13 @@ backend/
    uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
    ```
 
-5. **Запуск тестов**:
+5. **Запуск обработчика событий** (в отдельном терминале из `backend/`):
+   ```bash
+   python -m event_worker
+   ```
+   Он принимает уведомления из канала `game_events` в PostgreSQL и сохраняет их в таблицу `game_events`.
+
+6. **Запуск тестов**:
    ```bash
    $env:TEST_DATABASE_URL = "postgresql+psycopg://postgres:postgres@localhost:5432/territory_test"
    pytest tests/

@@ -34,7 +34,7 @@
 - `GET /geojson/territories` — территории в формате GeoJSON
 
 ## События и статистика
-- `GET /events` — лента событий
-- `GET /stats/dashboard` — данные для дашборда
-- `GET /stats/leaderboard` — таблица лидеров
-- `GET /stats/user` — статистика и ачивки пользователя
+- `GET /events` - лента событий (заполняется отдельно через `event_worker` по уведомлениям PostgreSQL `LISTEN/NOTIFY`; есть параметры `mine_only`, `event_type`, `limit`)
+- `GET /stats/dashboard` - данные для дашборда
+- `GET /stats/leaderboard` - таблица лидеров
+- `GET /stats/user` - статистика и ачивки пользователя
