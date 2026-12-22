@@ -8,27 +8,47 @@
 
 ---
 
-## 1. Настройка `.env`
+## 1. База данных (PostGIS) и HashiCorp Vault
 
-Скопируй шаблон в `backend/.env`:
-
-```bash
-cd backend
-cp .env.example .env
-```
-
----
-
-## 2. База данных (PostGIS)
-
-Поднимаем контейнер с PostgreSQL + PostGIS:
+Поднимаем контейнеры PostgreSQL + PostGIS и HashiCorp Vault:
 
 ```bash
 cd backend
 docker compose up -d
 ```
 
-База будет доступна на `localhost:5432`.
+- База будет доступна на `localhost:5432`.
+- HashiCorp Vault (веб-интерфейс и API) будет доступен на `http://localhost:8200`.
+
+---
+
+## 2. Настройка Vault и `.env`
+
+Один раз запусти скрипт настройки (из папки `backend/`, с активированным `.venv`):
+
+```powershell
+cd backend
+python scripts/init_vault.py
+```
+
+Что делает скрипт:
+1. При первом запуске инициализирует Vault и сохраняет ключ разблокировки и `root_token` в `backend/vault/init-keys.json` (этот файл в `.gitignore`).
+2. Разблокирует Vault (unseal).
+3. Включает хранилище `secret/` и записывает туда логин, пароль и адрес БД по пути `secret/data/gps-system/database`.
+4. Создаёт политику `gps-backend-read` (`backend/vault/policies/gps-backend-read.hcl`) с доступом только на чтение и AppRole `gps-backend`.
+5. Записывает в `backend/.env` только данные для входа в Vault (`VAULT_ADDR`, `VAULT_MOUNT_POINT`, `VAULT_SECRET_PATH`, `VAULT_ROLE_ID`, `VAULT_SECRET_ID`). Паролей БД и `root_token` там нет.
+
+После перезапуска контейнера `territory_vault` хранилище снова закрывается (переходит в состояние `sealed`). Чтобы открыть его обратно (данные при этом не теряются, они лежат в volume `vault_data`):
+
+```powershell
+python scripts/init_vault.py --unseal-only
+```
+
+Дополнительные флаги `init_vault.py`:
+- `--update-secrets` - перезаписать данные БД в Vault (работает вместе с `--db-password`, `--db-user`, `--db-name`, `--db-host`, `--db-port`, `--db-url`);
+- `--rotate-secret-id` - перевыпустить `VAULT_SECRET_ID` и обновить `backend/.env`.
+
+Чтобы посмотреть секреты в браузере, можно зайти на `http://localhost:8200/ui` (токен для входа лежит в `backend/vault/init-keys.json`). Если Vault остановлен или закрыт, бэкенд просто не запустится и выведет ошибку. Если поменять пароль в Vault и перезапустить сервер, он подтянет новое значение.
 
 ---
 

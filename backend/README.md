@@ -1,75 +1,67 @@
-# Territory System — Backend
+# Territory System - Backend
 
-Серверная часть информационной системы геймифицированного управления виртуальными территориями на основе анализа пространственно-временных данных.
+Серверная часть проекта для работы с GPS-треками и виртуальными территориями на карте.
 
-## 🛠 Стек технологий
+## Стек
 
-- **Python 3.14**
-- **FastAPI 0.115+** — REST API с автоматической валидацией и OpenAPI документацией
-- **SQLAlchemy 2.0** — современный ORM синтаксис
-- **PostgreSQL 16 + PostGIS 3.4** — пространственная база данных с поддержкой геодезических типов WGS-84
-- **GeoAlchemy2** — интеграция пространственных типов PostGIS с SQLAlchemy
-- **Alembic** — версионирование и миграции схемы БД
-- **PyJWT** — токены доступа стандарта JWT (HS256)
-- **Docker Compose** — контейнеризация базы данных PostGIS
-- **pytest** — автоматизированный тестовый набор (113 тестов)
+- **Python 3.12+**
+- **FastAPI 0.115+** - REST API и документация Swagger
+- **SQLAlchemy 2.0** - работа с БД через ORM
+- **PostgreSQL 16 + PostGIS 3.4** - база данных с поддержкой геометрии (WGS-84)
+- **GeoAlchemy2** - типы PostGIS для SQLAlchemy
+- **Alembic** - миграции базы данных
+- **HashiCorp Vault + hvac** - хранение пароля и строки подключения к БД
+- **Docker Compose** - запуск PostGIS и Vault
+- **pytest** - автотесты
 
 ## Структура проекта
 
 ```text
 backend/
 ├── alembic/              # Миграции схемы БД
-│   └── versions/         # Скрипты ревизий (Users, Tracks, Points, Territories, Events)
+│   └── versions/         # Скрипты ревизий (users, tracks, track_points, virtual_territories, game_events)
 ├── app/
 │   ├── events/           # Отправка уведомлений в PostgreSQL (pg_notify)
-│   ├── models/           # SQLAlchemy модели (User, Track, TrackPoint, VirtualTerritory, GameEvent)
-│   ├── routers/          # API контроллеры:
-│   │   ├── auth.py       # Регистрация, логин, demo-login, профиль
-│   │   ├── tracks.py     # Треки, точки, пакетная вставка, расчет сегментов, симуляция
-│   │   ├── territories.py# Формирование территорий и механика захвата
-│   │   ├── territory_analysis.py # Пространственный анализ пересечений
-│   │   ├── territory_list.py     # Получение списка территорий
-│   │   ├── geojson.py    # GeoJSON FeatureCollection для карты
-│   │   ├── events.py     # Хронологическая лента игровых событий
-│   │   └── stats.py      # Дашборд, лидерборд, статистика достижений
-│   ├── schemas/          # Pydantic схемы валидации запросов и ответов
-│   ├── services/         # Бизнес-логика и пространственные алгоритмы:
-│   │   ├── security.py   # Хэширование PBKDF2 и JWT токены
-│   │   ├── track_service.py      # Обработка GPS точек и вычисление LineString
-│   │   ├── territory_service.py  # Построение MultiPolygon, ST_Difference захват
-│   │   ├── territory_analysis.py # ST_Intersection, ST_Area
-│   │   ├── simulation_service.py # Симуляция спортивных маршрутов в Оренбурге
-│   │   └── stats_service.py      # Расчет лидерборда, дашборда и ачивок
-│   ├── database.py       # Подключение к БД и сессии
-│   ├── dependencies.py   # JWT авторизация + fallback на X-User для тестов
+│   ├── models/           # Модели SQLAlchemy
+│   ├── routers/          # Эндпоинты API (tracks, territories, analysis, list, geojson, events)
+│   ├── schemas/          # Схемы Pydantic
+│   ├── services/         # Бизнес-логика (треки, территории, анализ, фичи, датасет)
+│   ├── database.py       # Настройка подключения к БД (URL берётся из Vault)
+│   ├── dependencies.py   # Зависимости FastAPI
+│   ├── vault_client.py   # Получение секретов из HashiCorp Vault через AppRole
 │   └── main.py           # Точка входа приложения
 ├── event_worker/         # Отдельное приложение: слушает LISTEN game_events и пишет в БД
 │   ├── __init__.py
 │   ├── __main__.py
 │   └── main.py
 ├── scripts/
-│   └── seed_demo_data.py # Заполнение демонстрационными данными
-├── tests/                # 113 тестов pytest
-├── docker-compose.yml    # Контейнер PostGIS
+│   ├── init_vault.py     # Первичная настройка и разблокировка Vault
+│   └── verify_stage1.py  # Проверка базового API и PostGIS
+├── vault/
+│   ├── config/           # Конфиг Vault (vault.hcl)
+│   └── policies/         # Политика только на чтение секретов БД
+├── tests/                # Тесты pytest
+├── docker-compose.yml    # Контейнеры PostGIS и Vault
 ├── requirements.txt      # Зависимости Python
 └── alembic.ini           # Конфигурация миграций
 ```
 
 ## Запуск и тестирование
 
-1. **Запуск базы данных**:
+1. **Запуск базы данных и Vault**:
    ```bash
    docker compose up -d
    ```
 
-2. **Применение миграций**:
+2. **Настройка Vault и `.env`** (один раз; после перезапуска контейнера Vault нужно выполнить с `--unseal-only`):
+   ```bash
+   python scripts/init_vault.py
+   ```
+   В `backend/.env` хранятся только параметры доступа к Vault (`VAULT_ADDR`, `VAULT_ROLE_ID`, `VAULT_SECRET_ID` и путь к секрету), сам пароль от БД лежит в Vault. Подробнее про это написано в `docs/DEPLOYMENT.md`.
+
+3. **Применение миграций**:
    ```bash
    alembic upgrade head
-   ```
-
-3. **Генерация демонстрационных данных**:
-   ```bash
-   python scripts/seed_demo_data.py
    ```
 
 4. **Запуск API сервера**:
@@ -88,6 +80,7 @@ backend/
    $env:TEST_DATABASE_URL = "postgresql+psycopg://postgres:postgres@localhost:5432/territory_test"
    pytest tests/
    ```
+   Для тестов используется отдельная переменная `TEST_DATABASE_URL`, чтобы не трогать рабочую базу и Vault.
 
 ## Документация API
 

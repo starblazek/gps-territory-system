@@ -80,13 +80,23 @@
 
 ## Быстрый старт и запуск
 
-### 1. Запуск базы данных PostGIS
+### 1. Запуск базы данных PostGIS и HashiCorp Vault
 Требуется запущенный Docker:
 ```bash
 cd backend
 docker compose up -d
 ```
-Контейнер `territory_postgis` поднимет PostgreSQL 16 с расширением PostGIS 3.4 на порту `5432`.
+Контейнер `territory_postgis` поднимет PostgreSQL 16 с расширением PostGIS 3.4 на порту `5432`, а `territory_vault` - HashiCorp Vault на порту `8200` (веб-интерфейс: `http://localhost:8200/ui`).
+
+После первого запуска нужно настроить Vault, записать туда данные для подключения к БД и создать `backend/.env`:
+```bash
+cd backend
+python scripts/init_vault.py
+```
+Если контейнер Vault перезапускался, его нужно снова разблокировать (все сохранённые секреты остаются в volume `vault_data`):
+```bash
+python scripts/init_vault.py --unseal-only
+```
 
 ### 2. Применение миграций Alembic
 ```bash

@@ -11,6 +11,10 @@ ENV/
 .env
 *.env
 
+# Vault local secrets / unseal keys
+init-keys.json
+backend/vault/init-keys.json
+
 # Python cache and bytecode
 __pycache__/
 *.py[cod]

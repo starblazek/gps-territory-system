@@ -13,7 +13,7 @@ if backend_dir not in sys.path:
     sys.path.insert(0, backend_dir)
 
 import geoalchemy2  # noqa: F401 - ensures geoalchemy2 registers alembic hooks
-from app.database import Base, settings
+from app.database import Base, database_url
 import app.models  # noqa: F401 - ensures all models are imported and registered
 
 # this is the Alembic Config object, which provides
@@ -24,8 +24,7 @@ config = context.config
 if config.config_file_name is not None:
     fileConfig(config.config_file_name)
 
-# Overwrite sqlalchemy.url with the value from settings (.env)
-database_url = settings.TEST_DATABASE_URL or settings.DATABASE_URL
+# Overwrite sqlalchemy.url with the value resolved from Vault (or TEST_DATABASE_URL)
 config.set_main_option("sqlalchemy.url", database_url)
 
 target_metadata = Base.metadata
